@@ -150,7 +150,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-The 39 tests run against a fake of Casuro's API served on this machine and
+The 38 tests run against a fake of Casuro's API served on this machine and
 make no other network calls. They include `vf-validate`, `vf-run` with a
 crashing agent, and `scripts/live_run.py`, each run as you would run it.
 The `browser-use` harness inside the Playwright image has not been run in
