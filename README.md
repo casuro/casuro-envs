@@ -13,6 +13,7 @@ agent teams already use. One folder per format:
 | Folder | Format | State |
 |---|---|---|
 | [`openenv/`](openenv/) | [OpenEnv](https://github.com/openenv/OpenEnv) | First version |
+| [`verifiers/`](verifiers/) | [verifiers](https://github.com/PrimeIntellect-ai/verifiers) (Prime Intellect) | First version |
 
 All of them follow the same rules:
 
