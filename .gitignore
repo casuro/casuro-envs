@@ -3,7 +3,13 @@ __pycache__/
 *.egg-info/
 .venv/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 .env
 .dev-key
-.agent-run/
 .prod-key
+.agent-run/
+outputs/
+jobs/
+harbor/tasks/
+harbor/live/
