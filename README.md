@@ -14,6 +14,7 @@ agent teams already use. One folder per format:
 |---|---|---|
 | [`openenv/`](openenv/) | [OpenEnv](https://github.com/openenv/OpenEnv) | First version |
 | [`verifiers/`](verifiers/) | [verifiers](https://github.com/PrimeIntellect-ai/verifiers) (Prime Intellect) | First version |
+| [`harbor/`](harbor/) | [Harbor](https://github.com/harbor-framework/harbor) | First version |
 
 All of them follow the same rules:
 

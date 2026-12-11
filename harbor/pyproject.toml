@@ -1,0 +1,14 @@
+# Settings for the tests; the adapter itself is the task folder generate.py writes.
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.ruff]
+line-length = 130
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "I"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["casuro_api", "check_agents", "fake_casuro", "generate", "person_agent", "sidecar"]

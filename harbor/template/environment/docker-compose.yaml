@@ -1,0 +1,31 @@
+# `main` is the agent's container, built from ./Dockerfile by Harbor.
+# `casuro` holds the API key and is the only service that sees it.
+services:
+  main:
+    depends_on:
+      casuro:
+        condition: service_healthy
+
+  casuro:
+    build:
+      context: ./sidecar
+    environment:
+      # From the shell that runs `harbor run`.
+      CASURO_API_URL: ${CASURO_API_URL}
+      CASURO_API_KEY: ${CASURO_API_KEY}
+      CASURO_EPISODE: {{episode}}
+      CASURO_VERSION: {{version}}
+      CASURO_RUN_LABEL: {{label}}
+      CASURO_EVALUATORS: {{evaluators}}
+      CASURO_SCORE_TIMEOUT_S: {{score_timeout_s}}
+    # Its own network namespace, outside Harbor's egress control: `main`
+    # reaches it by name, and only its own collect hook is on loopback.
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD", "python", "/app/sidecar.py", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+    # Time to abandon a run still open when the trial is torn down.
+    stop_grace_period: 30s
