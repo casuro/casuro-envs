@@ -37,8 +37,8 @@ All three follow the same rules:
 - **[uv](https://docs.astral.sh/uv/)** and Python 3.12. Each adapter folder
   is its own uv project with a lockfile.
 
-The environment API is at `https://app.casuro.ai/api/env/v1`. Every adapter
-uses that address by default. To use another one, set `CASURO_API_URL`,
+The environment API is at `https://app.casuro.ai/api/env/v1` (available from
+Casuro 0.87). Every adapter uses that address by default. To use another one, set `CASURO_API_URL`,
 either to an origin (`https://example.com`) or to the full API address.
 
 List your episodes with their ids and current versions:
