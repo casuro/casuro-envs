@@ -1,0 +1,32 @@
+# The agent's container: a desktop with Chromium for Harbor's computer-1
+# agent (and any agent that drives a browser in the container). The package
+# list follows Harbor's own computer-1 example task.
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        curl \
+        dbus-x11 \
+        fonts-liberation \
+        imagemagick \
+        procps \
+        scrot \
+        webp \
+        wmctrl \
+        x11-utils \
+        xauth \
+        xdotool \
+        xfce4-session \
+        xfwm4 \
+        xvfb \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod 1777 /tmp /var/tmp \
+    && mkdir -p /tmp/.ICE-unix && chmod 1777 /tmp/.ICE-unix \
+    && mkdir -p /logs && chmod 777 /logs
+
+WORKDIR /app
