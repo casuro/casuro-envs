@@ -18,8 +18,9 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable, Optional
+from typing import Any
 from uuid import uuid4
 
 from openenv.core.env_server.interfaces import Environment
@@ -75,7 +76,7 @@ class Config:
     poll_s: float = 2.0
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         return cls(
             api_url=os.environ.get("CASURO_API_URL", "").strip(),
             api_key=os.environ.get("CASURO_API_KEY", "").strip(),
@@ -111,8 +112,8 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
 
     def __init__(
         self,
-        config: Optional[Config] = None,
-        api_factory: Optional[Callable[[Config], CasuroApi]] = None,
+        config: Config | None = None,
+        api_factory: Callable[[Config], CasuroApi] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ):
@@ -120,13 +121,13 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
         super().__init__()
         self._config = config
         self._api_factory = api_factory or (lambda c: CasuroApi(c.api_url, c.api_key))
-        self._api: Optional[CasuroApi] = None
+        self._api: CasuroApi | None = None
         self._clock = clock
         self._sleep = sleep
         self._state = EpisodeState(episode_id=str(uuid4()))
-        self._open: Optional[EpisodeObservation] = None
+        self._open: EpisodeObservation | None = None
         self._score_deadline = 0.0
-        self._final: Optional[EpisodeObservation] = None
+        self._final: EpisodeObservation | None = None
 
     # -- plumbing -----------------------------------------------------------
 
@@ -158,7 +159,7 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
             documentation_url="https://casuro.ai",
         )
 
-    def _pin(self, episode: Optional[str]) -> tuple[str, str]:
+    def _pin(self, episode: str | None) -> tuple[str, str]:
         pins = self.config.pins
         if not pins:
             raise ValueError("No episodes are pinned on this server (CASURO_EPISODES)")
@@ -205,11 +206,11 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
 
     def reset(
         self,
-        seed: Optional[int] = None,
-        episode_id: Optional[str] = None,
-        episode: Optional[str] = None,
-        label: Optional[str] = None,
-        evaluators: Optional[list[str]] = None,
+        seed: int | None = None,
+        episode_id: str | None = None,
+        episode: str | None = None,
+        label: str | None = None,
+        evaluators: list[str] | None = None,
         **kwargs: Any,
     ) -> EpisodeObservation:
         """Starts a run. `seed` is accepted and ignored: the people in an episode answer from a model."""
@@ -250,7 +251,7 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
             },
         )
 
-    def step(self, action: EpisodeAction, timeout_s: Optional[float] = None, **kwargs: Any) -> EpisodeObservation:
+    def step(self, action: EpisodeAction, timeout_s: float | None = None, **kwargs: Any) -> EpisodeObservation:
         if self._open is None:
             raise RuntimeError("No run: call reset first")
         self._state.step_count += 1
@@ -314,7 +315,7 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
                 )
             self._sleep(self.config.poll_s)
 
-    def _final_from(self, scored: dict[str, Any]) -> Optional[EpisodeObservation]:
+    def _final_from(self, scored: dict[str, Any]) -> EpisodeObservation | None:
         """The last observation of a run, once its score is settled; None while it is not."""
         state = scored.get("state")
         evaluators = list(scored.get("evaluators") or [])

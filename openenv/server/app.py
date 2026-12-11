@@ -2,8 +2,10 @@
 
 Run it where the API key can live (never on a public Space):
 
-    CASURO_API_URL=... CASURO_API_KEY=... CASURO_EPISODES=<id>@<version> \
+    CASURO_API_KEY=... CASURO_EPISODES=<id>@<version> \
         uvicorn server.app:app --host 0.0.0.0 --port 8000
+
+The API is https://app.casuro.ai/api/env/v1; CASURO_API_URL overrides it.
 
 A run lasts across calls, so it is reached over the WebSocket (`EnvClient`,
 `/ws`). The stateless HTTP `/reset` and `/step` would start a run and end it

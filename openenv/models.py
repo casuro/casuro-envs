@@ -1,9 +1,10 @@
 """The action, observation and state of a Casuro episode environment."""
 
-from typing import Literal, Optional
+from typing import Literal
+
+from pydantic import Field
 
 from openenv.core.env_server.types import Action, Observation, State
-from pydantic import Field
 
 
 class EpisodeAction(Action):
@@ -34,7 +35,7 @@ class EpisodeObservation(Observation):
     episode_name: str = Field(default="", description="The episode's name")
     version: str = Field(default="", description="The episode's version (the hash of its build)")
     minutes: int = Field(default=0, description="How long the agent has once it opens the link")
-    expires_at: Optional[int] = Field(default=None, description="When an unopened link stops working (ms since epoch)")
+    expires_at: int | None = Field(default=None, description="When an unopened link stops working (ms since epoch)")
     state: str = Field(
         default="",
         description="issued, running, scoring, scored, or ended (no score)",
@@ -42,7 +43,7 @@ class EpisodeObservation(Observation):
 
 
 class EpisodeState(State):
-    run_id: Optional[str] = Field(default=None, description="The open run, if any")
-    episode: Optional[str] = Field(default=None, description="Its episode's id")
-    version: Optional[str] = Field(default=None, description="Its episode's version")
+    run_id: str | None = Field(default=None, description="The open run, if any")
+    episode: str | None = Field(default=None, description="Its episode's id")
+    version: str | None = Field(default=None, description="Its episode's version")
     phase: str = Field(default="idle", description="idle, open, scoring or done")

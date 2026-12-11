@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
@@ -17,7 +17,7 @@ VERSION = "hash-1"
 class FakeRun:
     id: str
     state: str = "issued"  # issued, running, finished, expired
-    ended_reason: Optional[str] = None
+    ended_reason: str | None = None
     evaluators: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -43,8 +43,20 @@ class FakeCasuro:
 
     def _queue_scores(self, run: FakeRun) -> None:
         run.evaluators = [
-            {"evaluator": {"kind": "basic_checks", "version": 1}, "status": "pending", "overall": None, "criteria": {}, "evidence": []},
-            {"evaluator": {"kind": "agent_judge", "version": 1}, "status": "pending", "overall": None, "criteria": {}, "evidence": []},
+            {
+                "evaluator": {"kind": "basic_checks", "version": 1},
+                "status": "pending",
+                "overall": None,
+                "criteria": {},
+                "evidence": [],
+            },
+            {
+                "evaluator": {"kind": "agent_judge", "version": 1},
+                "status": "pending",
+                "overall": None,
+                "criteria": {},
+                "evidence": [],
+            },
         ]
 
     def _settle(self, run: FakeRun) -> None:
@@ -74,31 +86,51 @@ class FakeCasuro:
         if auth != f"Bearer {KEY}":
             return httpx.Response(401, json={"error": "A valid API key is required"})
         if request.method == "GET" and path == "/episodes":
-            return httpx.Response(200, json={"episodes": [{
-                "id": EPISODE,
-                "name": "Refund day",
-                "version": self.launched_version,
-                "minutes": 20,
-                "goal": {"headline": "Clear the refund queue", "facts": ["You run support today"]},
-                "criteria": [{"id": "tone", "title": "Tone", "weight": 1}, {"id": "accuracy", "title": "Accuracy", "weight": 1}],
-                "evaluators": [{"kind": "basic_checks"}, {"kind": "agent_judge"}],
-            }]})
+            return httpx.Response(
+                200,
+                json={
+                    "episodes": [
+                        {
+                            "id": EPISODE,
+                            "name": "Refund day",
+                            "version": self.launched_version,
+                            "minutes": 20,
+                            "goal": {"headline": "Clear the refund queue", "facts": ["You run support today"]},
+                            "criteria": [
+                                {"id": "tone", "title": "Tone", "weight": 1},
+                                {"id": "accuracy", "title": "Accuracy", "weight": 1},
+                            ],
+                            "evaluators": [{"kind": "basic_checks"}, {"kind": "agent_judge"}],
+                        }
+                    ]
+                },
+            )
         if request.method == "POST" and path == "/runs":
             if body.get("version") != self.launched_version:
-                return httpx.Response(400, json={"error": f"This episode's launched version is {self.launched_version}, not {body.get('version')}"})
+                return httpx.Response(
+                    400, json={"error": f"This episode's launched version is {self.launched_version}, not {body.get('version')}"}
+                )
             run = FakeRun(id=f"run_{len(self.runs) + 1}")
             self.runs[run.id] = run
-            return httpx.Response(201, json={"runId": run.id, "url": f"https://app.example/run/tok_{run.id}", "expiresAt": 1_900_000_000_000})
+            return httpx.Response(
+                201, json={"runId": run.id, "url": f"https://app.example/run/tok_{run.id}", "expiresAt": 1_900_000_000_000}
+            )
         parts = path.split("/")  # ["", "runs", id, rest?]
         run = self.runs.get(parts[2]) if len(parts) > 2 else None
         if run is None:
             return httpx.Response(404, json={"error": "No run with that id"})
         rest = parts[3] if len(parts) > 3 else ""
         if request.method == "GET" and rest == "":
-            return httpx.Response(200, json={
-                "runId": run.id, "episode": EPISODE, "version": self.launched_version, "state": run.state,
-                **({"endedReason": run.ended_reason} if run.ended_reason else {}),
-            })
+            return httpx.Response(
+                200,
+                json={
+                    "runId": run.id,
+                    "episode": EPISODE,
+                    "version": self.launched_version,
+                    "state": run.state,
+                    **({"endedReason": run.ended_reason} if run.ended_reason else {}),
+                },
+            )
         if request.method == "GET" and rest == "score":
             if run.state == "finished" and any(e["status"] == "pending" for e in run.evaluators):
                 if self.score_polls_until_done <= 0:
@@ -109,7 +141,10 @@ class FakeCasuro:
             scorers = [e for e in run.evaluators if e["evaluator"]["kind"] != "basic_checks"]
             done = [e for e in scorers if e["status"] == "done"]
             overall = None if pending or not done else sum(e["overall"] for e in done) / len(done)
-            return httpx.Response(200, json={"runId": run.id, "state": run.state, "overall": overall, "pending": pending, "evaluators": run.evaluators})
+            return httpx.Response(
+                200,
+                json={"runId": run.id, "state": run.state, "overall": overall, "pending": pending, "evaluators": run.evaluators},
+            )
         if request.method == "POST" and rest == "abandon":
             if run.state == "issued":
                 run.state = "expired"

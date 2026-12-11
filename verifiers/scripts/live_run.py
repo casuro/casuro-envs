@@ -1,6 +1,5 @@
 """One live run, end to end, through verifiers' own runner (`vf-run`).
 
-    export CASURO_API_URL=...
     export CASURO_API_KEY=...            # or --key-file <file holding the key>
     python scripts/live_run.py --episode <episode id>@<version>
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=45", "wheel"]
+requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,7 @@ name = "casuro-openenv"
 version = "0.1.0"
 description = "Casuro episodes as an OpenEnv environment"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
     "openenv==1.0.0",
@@ -14,7 +15,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0.0"]
+dev = ["pytest>=8.0.0", "ruff==0.17.7"]
 
 [project.scripts]
 server = "casuro_episodes.server.app:main"
@@ -26,3 +27,14 @@ package-dir = { "casuro_episodes" = ".", "casuro_episodes.server" = "server" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py310"
+extend-exclude = [".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["casuro_api", "casuro_episodes", "fake_casuro", "models", "server"]

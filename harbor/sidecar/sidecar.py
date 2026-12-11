@@ -89,7 +89,6 @@ class Config:
         missing = [
             name
             for name, value in (
-                ("CASURO_API_URL", self.api_url),
                 ("CASURO_API_KEY", self.api_key),
                 ("CASURO_EPISODE", self.episode),
                 ("CASURO_VERSION", self.version),

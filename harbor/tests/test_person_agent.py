@@ -41,21 +41,21 @@ class FakeEnvironment:
 
 
 def test_a_link_moves_to_another_app_address() -> None:
-    assert relink("https://app.example/run/tok_1?x=1", "http://localhost:3000") == "http://localhost:3000/run/tok_1?x=1"
+    assert relink("https://app.example/run/tok_1?x=1", "https://app.other.example") == "https://app.other.example/run/tok_1?x=1"
     assert relink("https://app.example/run/tok_1", None) == "https://app.example/run/tok_1"
 
 
 def test_it_prints_the_link_and_waits_for_the_hand_in(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    agent = PersonAgent(logs_dir=tmp_path, app_url="http://localhost:3000", poll_s=0)
+    agent = PersonAgent(logs_dir=tmp_path, app_url="https://app.other.example", poll_s=0)
     environment = FakeEnvironment(["issued", "running", "down", "running", "finished"])
     asyncio.run(agent.run("", environment, AgentContext()))  # type: ignore[arg-type]
     printed = capsys.readouterr().out
-    assert "Link      http://localhost:3000/run/tok_1?x=1" in printed
+    assert "Link      https://app.other.example/run/tok_1?x=1" in printed
     assert "Goal\nClear the queue" in printed
     assert "is finished" in printed
     assert environment.states == []
     assert all(command.startswith("curl -fsS --max-time 30 http://casuro:8080/run") for command in environment.commands)
-    assert json.loads((tmp_path / "run.json").read_text())["link"] == "http://localhost:3000/run/tok_1?x=1"
+    assert json.loads((tmp_path / "run.json").read_text())["link"] == "https://app.other.example/run/tok_1?x=1"
 
 
 def test_a_sidecar_that_does_not_answer_at_first_fails_the_agent(tmp_path: Path) -> None:

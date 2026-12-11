@@ -14,11 +14,21 @@ def test_settings_come_from_the_environment_and_hide_the_key(served: FakeServer)
     assert KEY not in repr(settings)
 
 
-@pytest.mark.parametrize("missing", ["CASURO_API_URL", "CASURO_API_KEY"])
-def test_settings_refuse_a_missing_variable(served: FakeServer, monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
-    monkeypatch.delenv(missing)
-    with pytest.raises(ValueError, match=missing):
+def test_settings_refuse_a_missing_key(served: FakeServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CASURO_API_KEY")
+    with pytest.raises(ValueError, match="CASURO_API_KEY"):
         Settings.from_env()
+
+
+def test_the_api_address_defaults_to_casuro(served: FakeServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CASURO_API_URL")
+    assert Settings.from_env().api_url == "https://app.casuro.ai"
+
+
+def test_the_full_api_address_works_too(served: FakeServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CASURO_API_URL", served.url + "/api/env/v1/")
+    [episode] = list_episodes(Settings.from_env())
+    assert episode.id == EPISODE
 
 
 def test_episodes_carry_the_goal_and_the_version(served: FakeServer) -> None:

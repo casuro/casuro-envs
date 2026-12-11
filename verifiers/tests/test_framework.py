@@ -64,7 +64,7 @@ def test_vf_run_with_a_person_in_the_agent_s_seat(served: FakeServer, tmp_path: 
             "--output-dir",
             tmp_path,
             "--app-url",
-            "http://localhost:3000",
+            "https://app.other.example",
         ],
         env=framework_env(served),
         stdin=subprocess.PIPE,
@@ -87,7 +87,7 @@ def test_vf_run_with_a_person_in_the_agent_s_seat(served: FakeServer, tmp_path: 
     shown = "".join(output)
     assert played.returncode == 0, shown
     assert "Link: https://app.example/run/tok_run_1" in shown
-    assert "Open it at http://localhost:3000/run/tok_run_1" in shown
+    assert "Open it at https://app.other.example/run/tok_run_1" in shown
     assert "Clear the refund queue" in shown
     assert "Reward    0.7" in shown
     assert "criterion/tone" in shown and "check/handed_in" in shown

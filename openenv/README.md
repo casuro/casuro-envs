@@ -15,20 +15,27 @@ One episode is one step:
 
 ## Run the server
 
-Python 3.10 or newer. From this folder:
+Python 3.10 or newer and [uv](https://docs.astral.sh/uv/). Work from this
+folder: Python started one level up would import this folder instead of the
+`openenv` library.
 
 ```bash
-pip install -e .
-export CASURO_API_URL=...            # the environment API's address, given with your key
-export CASURO_API_KEY=...            # Settings > API keys
+uv sync
+export CASURO_API_KEY=...            # Settings > API keys in Casuro
 export CASURO_EPISODES=<episode id>@<version>
-uvicorn server.app:app --host 127.0.0.1 --port 8000
+uv run uvicorn server.app:app --host 127.0.0.1 --port 8000
 ```
+
+`pip install -e .` works too. The server talks to Casuro's environment API
+at `https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
+address. It binds to this machine only, because it holds your key: put your
+trainer on the same machine, or put the server behind your own access
+control.
 
 Find an episode's id and current version with:
 
 ```bash
-curl -s -H "Authorization: Bearer $CASURO_API_KEY" "$CASURO_API_URL/api/env/v1/episodes"
+curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
 
 The server runs a run only at the version you pin. When the episode's
@@ -37,9 +44,10 @@ so scores from two versions are never mixed. Pin several episodes with a
 comma: `CASURO_EPISODES=ep_a@v1,ep_b@v7`, then `reset(episode="ep_a")`.
 
 Do not put the server on a public Hugging Face Space: the Space would hold
-your key. A container is in `server/Dockerfile`
-(`docker build -t casuro-episodes -f server/Dockerfile .`); pass the
-variables above at `docker run`.
+your key. `server/Dockerfile` describes a container
+(`docker build -t casuro-episodes -f server/Dockerfile .`): pass the
+variables above at `docker run`. That image has not been built in this
+repository's own checks yet.
 
 ## Use it from a trainer
 
@@ -51,10 +59,10 @@ with CasuroEpisodeEnv(base_url="http://127.0.0.1:8000").sync() as env:
     run_my_agent(url=opened.observation.url, goal=opened.observation.goal)
 
     result = env.step(EpisodeAction(command="finish"))
-    while not result.done:               # still being scored: ask again
+    while not result.done:  # still being scored: ask again
         result = env.step(EpisodeAction(command="finish"))
 
-    print(result.reward)                         # the run's score, 0 to 1
+    print(result.reward)  # the run's score, 0 to 1
     print(result.observation.metadata["criteria"])  # each criterion, 0 to 1
 ```
 
@@ -113,7 +121,7 @@ at once, so the server allows 5 sessions (`CASURO_MAX_SESSIONS`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CASURO_API_URL` | none | The environment API's address |
+| `CASURO_API_URL` | `https://app.casuro.ai` | The environment API's address: an origin, or the full `/api/env/v1` address |
 | `CASURO_API_KEY` | none | Your organization's API key |
 | `CASURO_EPISODES` | none | `<id>@<version>`, comma separated |
 | `CASURO_RUN_LABEL` | `OpenEnv` | Each run's name on Casuro |
@@ -122,24 +130,50 @@ at once, so the server allows 5 sessions (`CASURO_MAX_SESSIONS`).
 | `CASURO_HANDIN_GRACE_S` | 10 | Time `finish` gives a running episode to record its hand-in |
 | `CASURO_MAX_SESSIONS` | 5 | Sessions (runs) open at once |
 
-## What does not fit OpenEnv
+## What is not supported
 
+- **Deterministic replay.** The people in an episode answer from a model,
+  and the judge is a model: two runs of the same agent can score
+  differently. `seed` is accepted and ignored, and the manifest declares
+  the judge (`capabilities.llm_judged`).
+- **An oracle run.** No run is known to score the maximum, so OpenEnv's
+  `semantic.oracle_max` check cannot pass.
+- **Plain HTTP `/reset` and `/step`.** They answer 409: use the WebSocket.
 - **One step per episode.** The agent works in its own browser, so a
   trainer that expects an observation (a screenshot) after every action
   sees only the start and the end.
-- **Not repeatable.** The people in an episode answer from a model, and
-  the judge is a model: two runs of the same agent can score differently.
-  `seed` is ignored, and the manifest declares the judge
-  (`capabilities.llm_judged`).
 - **Not self-contained.** The episode runs on Casuro, so the server needs
   network access to it.
 
-## Tests
+## Tests and validation
 
 ```bash
-pip install -e ".[dev]"
-pytest
+uv sync --extra dev
+uv run pytest
+uv run ruff check .
 ```
 
-The tests run against a fake of Casuro's API and make no network calls.
-`openenv validate . --level static --skip-build` checks the manifest.
+The 16 tests run against a fake of Casuro's API and make no network calls.
+They include a full run over OpenEnv's real server and WebSocket,
+in-process.
+
+OpenEnv's validator, run with `openenv` 1.0.0:
+
+- **`openenv validate . --level static --skip-build`:** `static.manifest`
+  passes. The other nine static checks report SKIP, "grader not implemented
+  in this build". The verdict is WARN, the same verdict OpenEnv's own
+  scaffold gets.
+- **`openenv validate --url <the server's address> --level runtime`:** all
+  six checks pass (`openapi_version_available`, `health_endpoint`,
+  `metadata_endpoint`, `schema_endpoint`, `mcp_endpoint`,
+  `mode_endpoint_consistency`). The verdict is PASS. This was run against
+  the server started as above, with a fake of Casuro's API behind it.
+- **Not run:** the Docker-based runtime and semantic levels. They would
+  start real, charged runs. `runtime.seed_control` and
+  `runtime.episode_determinism` cannot pass, because a run cannot be
+  replayed. `semantic.oracle_max` cannot pass either, because there is no
+  oracle.
+
+`scripts/live_run.py` makes one real run from OpenEnv's client. It prints
+the link and waits for you, or any agent, to hand in. It is charged like
+any run.

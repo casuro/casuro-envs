@@ -246,3 +246,12 @@ def test_settings_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(ValueError, match="CASURO_API_KEY"):
         Config.from_env().check()
     assert Config.from_env().evaluators is None
+
+
+def test_the_api_address_defaults_to_casuro(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in {"CASURO_API_KEY": KEY, "CASURO_EPISODE": EPISODE, "CASURO_VERSION": VERSION}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("CASURO_API_URL", raising=False)
+    config = Config.from_env()
+    config.check()
+    assert repr(CasuroApi(config.api_url, config.api_key)) == "CasuroApi(https://app.casuro.ai/api/env/v1/)"

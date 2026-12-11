@@ -8,11 +8,19 @@ returned to whoever calls the environment.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any
 
 import httpx
 
 API_PREFIX = "/api/env/v1"
+#: Where Casuro serves the environment API. CASURO_API_URL overrides it.
+DEFAULT_API_URL = "https://app.casuro.ai"
+
+
+def api_root(url: str | None) -> str:
+    """The API's origin: `url`, or the default when empty, without a trailing /api/env/v1."""
+    root = (url or "").strip().rstrip("/") or DEFAULT_API_URL
+    return root.removesuffix(API_PREFIX)
 
 
 class CasuroApiError(Exception):
@@ -30,7 +38,7 @@ class Episode:
     name: str
     version: str
     minutes: int
-    headline: Optional[str]
+    headline: str | None
     facts: list[str]
     criteria: list[dict[str, Any]]
     evaluators: list[dict[str, Any]]
@@ -43,14 +51,12 @@ class CasuroApi:
         api_key: str,
         *,
         timeout_s: float = 30.0,
-        transport: Optional[httpx.BaseTransport] = None,
+        transport: httpx.BaseTransport | None = None,
     ):
-        if not base_url:
-            raise ValueError("The Casuro API address is not set (CASURO_API_URL)")
         if not api_key:
             raise ValueError("The Casuro API key is not set (CASURO_API_KEY)")
         self._http = httpx.Client(
-            base_url=base_url.rstrip("/") + API_PREFIX,
+            base_url=api_root(base_url) + API_PREFIX,
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout_s,
             transport=transport,
@@ -62,7 +68,7 @@ class CasuroApi:
     def close(self) -> None:
         self._http.close()
 
-    def _call(self, method: str, path: str, body: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    def _call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             response = self._http.request(method, path, json=body)
         except httpx.HTTPError as error:
@@ -101,7 +107,7 @@ class CasuroApi:
         episode: str,
         version: str,
         label: str,
-        evaluators: Optional[list[str]] = None,
+        evaluators: list[str] | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"episode": episode, "version": version, "label": label}
         if evaluators is not None:

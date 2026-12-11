@@ -4,7 +4,6 @@ import importlib.util
 import sys
 from pathlib import Path
 
-import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -85,19 +84,19 @@ def test_the_stateless_http_calls_point_to_the_websocket(client, fake):
 
 
 def test_the_client_reads_a_result_back_into_typed_models():
-    spec = importlib.util.spec_from_file_location(
-        "casuro_episodes", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)]
-    )
+    spec = importlib.util.spec_from_file_location("casuro_episodes", ROOT / "__init__.py", submodule_search_locations=[str(ROOT)])
     package = importlib.util.module_from_spec(spec)
     sys.modules["casuro_episodes"] = package
     spec.loader.exec_module(package)
     env = package.CasuroEpisodeEnv(base_url="http://localhost:8000")
-    result = env._parse_result({
-        "observation": {"run_id": "run_1", "url": "u", "state": "scored", "metadata": {}},
-        "reward": 0.7,
-        "done": True,
-        "metadata": {"criteria": {"tone": 0.75}},
-    })
+    result = env._parse_result(
+        {
+            "observation": {"run_id": "run_1", "url": "u", "state": "scored", "metadata": {}},
+            "reward": 0.7,
+            "done": True,
+            "metadata": {"criteria": {"tone": 0.75}},
+        }
+    )
     assert result.reward == 0.7 and result.done
     assert result.observation.metadata["criteria"] == {"tone": 0.75}
     assert env._step_payload(package.EpisodeAction(command="abandon")) == {"command": "abandon"}

@@ -1,6 +1,6 @@
 """The client a trainer uses to reach a Casuro episode server."""
 
-from typing import Any, Dict
+from typing import Any
 
 from openenv.core import EnvClient
 from openenv.core.client_types import StepResult
@@ -20,10 +20,10 @@ class CasuroEpisodeEnv(EnvClient[EpisodeAction, EpisodeObservation, EpisodeState
     ...     print(result.reward, result.observation.metadata["criteria"])
     """
 
-    def _step_payload(self, action: EpisodeAction) -> Dict[str, Any]:
+    def _step_payload(self, action: EpisodeAction) -> dict[str, Any]:
         return {"command": action.command}
 
-    def _parse_result(self, payload: Dict[str, Any]) -> StepResult[EpisodeObservation]:
+    def _parse_result(self, payload: dict[str, Any]) -> StepResult[EpisodeObservation]:
         fields = dict(payload.get("observation", {}))
         fields["metadata"] = payload.get("metadata", fields.get("metadata", {}))
         observation = EpisodeObservation(
@@ -38,5 +38,5 @@ class CasuroEpisodeEnv(EnvClient[EpisodeAction, EpisodeObservation, EpisodeState
             metadata=payload.get("metadata"),
         )
 
-    def _parse_state(self, payload: Dict[str, Any]) -> EpisodeState:
+    def _parse_state(self, payload: dict[str, Any]) -> EpisodeState:
         return EpisodeState(**payload)

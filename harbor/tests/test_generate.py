@@ -167,7 +167,7 @@ def test_the_command_line_pins_the_launched_version(
     assert [(method, path) for method, path, _ in fake.calls] == [("GET", "/episodes")] * 3
 
 
-def test_the_command_line_needs_the_api_settings(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.delenv("CASURO_API_URL", raising=False)
+def test_the_command_line_needs_the_api_key(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("CASURO_API_KEY", raising=False)
     assert generate.main(["--episode", EPISODE]) == 1
-    assert "CASURO_API_URL" in capsys.readouterr().err
+    assert "CASURO_API_KEY" in capsys.readouterr().err

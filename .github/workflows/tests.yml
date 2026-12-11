@@ -1,0 +1,38 @@
+# Each adapter's tests and lint, against fakes of Casuro's API: no secrets, no network calls to Casuro.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.adapter }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - adapter: openenv
+            sync: uv sync --locked --extra dev
+            lint: uv run ruff check . && uv run ruff format --check .
+          - adapter: verifiers
+            sync: uv sync --locked --extra dev
+            lint: uv run ruff check . && uv run ruff format --check .
+          - adapter: harbor
+            sync: uv sync --locked
+            lint: uv run ruff check . && uv run ruff format --check . && uv run mypy
+    defaults:
+      run:
+        working-directory: ${{ matrix.adapter }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: ${{ matrix.sync }}
+      - run: uv run pytest
+      - run: ${{ matrix.lint }}

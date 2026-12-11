@@ -31,19 +31,24 @@ quotes from the run as evidence.
 
 ## Install
 
-Python 3.11 to 3.14. From this folder:
+Python 3.11 to 3.14 and [uv](https://docs.astral.sh/uv/). From this folder:
 
 ```bash
-uv pip install -e .
-export CASURO_API_URL=...     # the environment API's address, given with your key
+uv sync
 export CASURO_API_KEY=...     # Settings > API keys in Casuro
 ```
+
+The environment talks to Casuro's environment API at
+`https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
+address: an origin, or the full `/api/env/v1` address.
 
 Find an episode's id and current version:
 
 ```bash
-curl -s -H "Authorization: Bearer $CASURO_API_KEY" "$CASURO_API_URL/api/env/v1/episodes"
+curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
+
+Run the commands below with `uv run`, or activate `.venv` first.
 
 ## Run
 
@@ -97,12 +102,13 @@ vf-validate casuro-verifiers --runtime.type subprocess \
   --taskset.episodes '["<episode id>@<version>"]'
 ```
 
-Pass `--runtime.type subprocess`: the validator's default is Prime's
-sandboxes, which are billed. The noop check starts a run, leaves it
-unopened and checks it scores 0 (it does). The gold check reports
-`unchecked`: there is no model-free way to play an episode well. Each check
-starts a real run on Casuro; an unopened run is not scored and costs no
-judge call.
+Pass `--runtime.type subprocess`, because the validator's default runtime
+is Prime's sandboxes, which are billed. Each check starts a real run on
+Casuro. A run that is never opened is not scored and costs no judge call.
+
+Observed with `verifiers` 0.5.1, against a fake of Casuro's API: the command
+exits 0, the `noop` check is `valid` (an unopened run scores 0), and the
+`gold` check is `unchecked`. It has not yet been run against Casuro itself.
 
 ### Play it yourself
 
@@ -118,13 +124,20 @@ python scripts/live_run.py --episode <episode id>@<version>
 `--checks-only` skips the judge. The run is charged to your organization
 like any other.
 
-## What does not fit verifiers
+## What is not supported
+
+- **Deterministic replay.** The people in an episode answer from a model,
+  and the judge is a model: two runs of the same agent can score
+  differently.
+- **An oracle run.** There is no model-free way to play an episode well,
+  so `vf-validate`'s gold check is `unchecked`.
+- **Prime's hosted runtime and `prime env push`.** Neither has been tried.
+- **A network allowlist** for the agent's container. The hosts the run page
+  needs have not been measured.
 
 - **The work happens in a web page.** The model works the episode through
   the browser harness's tool, which shows it page text and the page's
   structure, not screenshots.
-- **Not repeatable.** The people in an episode answer from a model, and the
-  judge is a model: two runs of the same agent can score differently.
 - **Not self-contained.** The episode runs on Casuro, so the machine
   running the agent needs network access to it.
 - **The episode's clock is real time** from when the link is first opened.
@@ -132,10 +145,13 @@ like any other.
 ## Tests
 
 ```bash
-uv pip install -e ".[dev]"
-pytest
+uv sync --extra dev
+uv run pytest
+uv run ruff check .
 ```
 
-The tests run against a fake of Casuro's API served on 127.0.0.1 and make
-no other network calls. They include `vf-validate`, `vf-run` with a crashing
-agent, and `scripts/live_run.py`, each run as you would run it.
+The 39 tests run against a fake of Casuro's API served on this machine and
+make no other network calls. They include `vf-validate`, `vf-run` with a
+crashing agent, and `scripts/live_run.py`, each run as you would run it.
+The `browser-use` harness inside the Playwright image has not been run in
+these tests, because a real check needs a model.

@@ -1,6 +1,6 @@
 """Writes a Harbor task folder for a Casuro episode, pinned to its current version.
 
-    export CASURO_API_URL=...   CASURO_API_KEY=...
+    export CASURO_API_KEY=...   # CASURO_API_URL overrides https://app.casuro.ai
     python generate.py --episode <episode id> --out tasks
 
 reads GET /api/env/v1/episodes once and writes tasks/<episode-slug>/:
@@ -12,8 +12,8 @@ reads GET /api/env/v1/episodes once and writes tasks/<episode-slug>/:
     environment/sidecar/           the sidecar's code and image
     tests/test.sh                  asks the sidecar for the reward
 
-Nothing in the folder holds the key: the sidecar takes CASURO_API_URL and
-CASURO_API_KEY from the shell that runs `harbor run`.
+Nothing in the folder holds the key: the sidecar takes CASURO_API_KEY (and
+CASURO_API_URL, if set) from the shell that runs `harbor run`.
 """
 
 from __future__ import annotations

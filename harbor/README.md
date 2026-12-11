@@ -34,22 +34,25 @@ it on its way out. A run is never left open.
 
 ## What you need
 
-- Docker with the Compose plugin (`docker compose version`), and Python
-  3.12 or newer.
-- A Casuro organization with at least one launched episode, an API key for
-  it (Settings > API keys in Casuro) and the address of Casuro's
-  environment API, given with your key.
+- Docker with the Compose plugin (`docker compose version`), Python 3.12
+  or newer, and [uv](https://docs.astral.sh/uv/).
+- A Casuro organization with at least one launched episode, and an API key
+  for it (Settings > API keys in Casuro).
 
 ```bash
-pip install -r requirements.txt
-export CASURO_API_URL=...     # the environment API's address
+uv sync
 export CASURO_API_KEY=...     # your organization's key
 ```
+
+The generator and the sidecar talk to Casuro's environment API at
+`https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
+address: an origin, or the full `/api/env/v1` address. Run the commands
+below with `uv run`, or activate `.venv` first.
 
 ## Write a task
 
 ```bash
-curl -s -H "Authorization: Bearer $CASURO_API_KEY" "$CASURO_API_URL/api/env/v1/episodes"   # ids and versions
+curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes   # ids and versions
 python generate.py --episode <episode id> --version <version> --out tasks
 ```
 
@@ -69,9 +72,9 @@ Generate the task again to take the new version.
 | `--label` | Each run's name on Casuro (default `Harbor`) |
 | `--score-timeout` | Seconds to wait for a score (default 900) |
 
-Nothing in the folder holds your key. The sidecar reads `CASURO_API_URL` and
-`CASURO_API_KEY` from the shell that runs `harbor run`, and the agent's
-container never sees either.
+Nothing in the folder holds your key. The sidecar reads `CASURO_API_KEY`
+(and `CASURO_API_URL`, if set) from the shell that runs `harbor run`, and
+the agent's container never sees either.
 
 ## Run it
 
@@ -124,7 +127,8 @@ Set in `environment/docker-compose.yaml` by the generator:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CASURO_API_URL`, `CASURO_API_KEY` | from your shell | The API's address and your key |
+| `CASURO_API_KEY` | from your shell | Your organization's key |
+| `CASURO_API_URL` | from your shell, else `https://app.casuro.ai` | The environment API's address |
 | `CASURO_EPISODE`, `CASURO_VERSION` | the pinned episode | The only episode and version it runs |
 | `CASURO_RUN_LABEL` | `Harbor` | The run's name on Casuro |
 | `CASURO_EVALUATORS` | all of the episode's | Comma separated, e.g. `basic_checks` |
@@ -133,7 +137,9 @@ Set in `environment/docker-compose.yaml` by the generator:
 
 ## What `harbor lint` says
 
-One finding with Harbor's default rules, by design:
+Observed with `harbor` 0.28.0 and Docker Compose available, on a task
+written by `generate.py` with `--browser none`. One finding with Harbor's
+default rules, by design:
 
 - `shared-verifier`: the verifier runs in the agent's container. It only
   asks the sidecar for the reward, so the key stays in one place; a
@@ -143,26 +149,39 @@ One finding with Harbor's default rules, by design:
 With `--select ALL`, `root-agent` is also reported: the agent runs as root,
 Harbor's default and what `computer-1`'s own example does.
 
-## What does not fit Harbor
+## What is not supported
+
+- **Deterministic replay.** The people in an episode answer from a model,
+  and the judge is a model: two trials of the same agent can score
+  differently.
+- **An oracle run.** There is no `solution/`, because solving an episode
+  takes an agent working it. `harbor run -a oracle` has nothing to run.
+- **Publishing to Harbor's registry.** There is no `dataset.toml`, and the
+  sidecar image is built locally from `environment/sidecar/`, not pulled
+  from a registry.
 
 - **Not self-contained.** The episode runs on Casuro, so the sidecar needs
   network access to Casuro's API, and the browser to the run page. Harbor's
   docs say a task whose environment is an outside service may not be the
   right fit; here the agent still runs in Harbor's container.
-- **Not repeatable.** The people in an episode answer from a model, and the
-  judge is a model: two trials of the same agent can score differently.
-- **No oracle.** There is no `solution/`: solving an episode takes an agent
-  working it, so `harbor run -a oracle` has nothing to run.
 - **Network limits.** With `--allowed-host`, list every host the run page
   uses (the app's and its backend's); a page that cannot reach one breaks.
 
 ## Tests and checks
 
 ```bash
-pytest                            # against a fake of Casuro's API, no network
-python scripts/fake_trial.py      # three Harbor trials on local Docker against the fake
-harbor lint tasks/<episode>
+uv sync
+uv run pytest                            # against a fake of Casuro's API, no network
+uv run ruff check . && uv run mypy
+uv run python scripts/fake_trial.py      # three Harbor trials on local Docker against the fake
+uv run harbor lint tasks/<episode>
 ```
+
+The 46 tests pass. `scripts/fake_trial.py` passes on Docker Desktop for
+macOS: all three trials give the expected reward, the sidecar's copy
+matches, and no run is left open. The desktop image (`--browser desktop`,
+the default) and `computer-1` have not been run yet, because that needs a
+paid model.
 
 `scripts/fake_trial.py` serves the fake on this machine and runs Harbor's
 `nop` agent (no run, reward 0) and two scripted players: one that opens the

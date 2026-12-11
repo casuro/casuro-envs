@@ -1,6 +1,5 @@
 """One live trial, end to end, through Harbor's own `harbor run`.
 
-    export CASURO_API_URL=...                     # or pass --api-url
     python scripts/live_run.py --episode <id> --version <version> --key-file <file holding the key>
 
 It writes the episode's task folder (without a browser in the agent's
@@ -37,16 +36,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--episode", required=True)
     parser.add_argument("--version", required=True, help="the version to pin; refused if it is not the launched one")
-    parser.add_argument("--api-url", default=os.environ.get("CASURO_API_URL", ""))
+    parser.add_argument("--api-url", default=os.environ.get("CASURO_API_URL", ""), help="default: https://app.casuro.ai")
     parser.add_argument("--key-file", type=Path, help="a file holding the API key (default: CASURO_API_KEY)")
-    parser.add_argument("--app-url", help="print the run link on this app address, e.g. http://localhost:3000")
+    parser.add_argument("--app-url", help="also print the run link on this address of the Casuro app")
     parser.add_argument("--checks-only", action="store_true", help="score with basic checks alone, no judge")
     parser.add_argument("--out", type=Path, default=Path("live"), help="where the task folder and Harbor's job go")
     args = parser.parse_args()
 
     key = args.key_file.read_text().strip() if args.key_file else os.environ.get("CASURO_API_KEY", "").strip()
-    if not args.api_url or not key:
-        print("Set the API address (--api-url or CASURO_API_URL) and the key (--key-file or CASURO_API_KEY).", file=sys.stderr)
+    if not key:
+        print("Set the API key (--key-file or CASURO_API_KEY).", file=sys.stderr)
         return 1
     env = {**os.environ, "CASURO_API_URL": args.api_url, "CASURO_API_KEY": key}
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(HERE), env.get("PYTHONPATH")]))

@@ -11,7 +11,7 @@ services:
       context: ./sidecar
     environment:
       # From the shell that runs `harbor run`.
-      CASURO_API_URL: ${CASURO_API_URL}
+      CASURO_API_URL: ${CASURO_API_URL:-}
       CASURO_API_KEY: ${CASURO_API_KEY}
       CASURO_EPISODE: {{episode}}
       CASURO_VERSION: {{version}}

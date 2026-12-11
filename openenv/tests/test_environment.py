@@ -149,3 +149,10 @@ def test_the_key_never_appears_in_an_error():
         api.episodes()
     assert "csr_wrong" not in str(raised.value) and "csr_wrong" not in repr(api)
     assert json.dumps(env.get_metadata().model_dump()).find(KEY) == -1
+
+
+def test_the_api_address_defaults_to_casuro_and_takes_the_full_address_too():
+    assert repr(CasuroApi("", KEY)) == "CasuroApi(https://app.casuro.ai/api/env/v1/)"
+    assert repr(CasuroApi("https://api.example/api/env/v1/", KEY)) == "CasuroApi(https://api.example/api/env/v1/)"
+    api = CasuroApi("https://api.example/api/env/v1", KEY, transport=FakeCasuro().transport())
+    assert [e.id for e in api.episodes()] == [EPISODE]

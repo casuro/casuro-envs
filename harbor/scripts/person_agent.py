@@ -8,7 +8,7 @@ any agent: the collect hook ends the run, the verifier writes reward.json.
 
     harbor run -p <task> --agent person_agent:PersonAgent   (with scripts/ on PYTHONPATH)
 
-`--ak app_url=http://localhost:3000` prints the link on another app
+`--ak app_url=<address>` prints the link on another address of the Casuro app
 address, for a deployment whose links name a host that is not up.
 """
 

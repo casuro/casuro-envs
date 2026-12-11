@@ -1,5 +1,0 @@
-# For generate.py, scripts/ and the tests. The sidecar image installs its own (sidecar/Dockerfile).
-harbor==0.28.0
-httpx==0.29.0
-pyyaml==6.0.4
-pytest==9.2.0

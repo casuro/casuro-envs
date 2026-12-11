@@ -17,6 +17,8 @@ from typing import Any
 import httpx
 
 API_PREFIX = "/api/env/v1"
+#: Where Casuro serves the environment API. CASURO_API_URL overrides it.
+DEFAULT_API_URL = "https://app.casuro.ai"
 
 #: Run states, as GET /runs/{id} names them.
 OPEN_STATES = ("issued", "running")
@@ -52,10 +54,8 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        api_url = os.environ.get("CASURO_API_URL", "").strip()
+        api_url = os.environ.get("CASURO_API_URL", "").strip().rstrip("/") or DEFAULT_API_URL
         api_key = os.environ.get("CASURO_API_KEY", "").strip()
-        if not api_url:
-            raise ValueError("The Casuro API address is not set (CASURO_API_URL)")
         if not api_key:
             raise ValueError("The Casuro API key is not set (CASURO_API_KEY)")
         return cls(api_url, api_key)
@@ -66,7 +66,7 @@ class Settings:
 
 def _client_options(settings: Settings, timeout_s: float) -> dict[str, Any]:
     return {
-        "base_url": settings.api_url.rstrip("/") + API_PREFIX,
+        "base_url": settings.api_url.rstrip("/").removesuffix(API_PREFIX) + API_PREFIX,
         "headers": {"Authorization": f"Bearer {settings.api_key}"},
         "timeout": timeout_s,
     }
