@@ -1,0 +1,338 @@
+"""One Casuro episode as an OpenEnv environment.
+
+A session is one run at a time:
+
+- `reset(episode=...)` starts a run of a pinned episode version and returns
+  the link and the goal. The caller's agent opens the link in its own
+  browser and works the episode there.
+- `step(finish)` waits for the run to be handed in and scored, and returns
+  `done`, the score as `reward`, and each criterion's score in `metadata`.
+- `step(abandon)`, a new `reset`, or the session closing ends a run that is
+  still open, so a crashed agent never leaves one behind.
+
+The API key lives on this server only and is never sent to the caller.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+from uuid import uuid4
+
+from openenv.core.env_server.interfaces import Environment
+from openenv.core.env_server.types import EnvironmentMetadata
+
+try:
+    from ..casuro_api import CasuroApi, CasuroApiError, Episode
+    from ..models import EpisodeAction, EpisodeObservation, EpisodeState
+except ImportError:  # run from the package folder (uvicorn server.app:app)
+    from casuro_api import CasuroApi, CasuroApiError, Episode  # type: ignore[no-redef]
+    from models import EpisodeAction, EpisodeObservation, EpisodeState  # type: ignore[no-redef]
+
+log = logging.getLogger(__name__)
+
+ENV_NAME = "casuro_episodes"
+ENV_VERSION = "0.1.0"
+
+OPEN_STATES = ("issued", "running")
+
+
+def _number(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    return float(raw) if raw else default
+
+
+def parse_pins(raw: str) -> list[tuple[str, str]]:
+    """`id@version,id@version` into pairs; every episode must name its version."""
+    pins = []
+    for item in (part.strip() for part in raw.split(",")):
+        if not item:
+            continue
+        episode, sep, version = item.partition("@")
+        if not sep or not episode or not version:
+            raise ValueError(f"CASURO_EPISODES: {item!r} must be <episode id>@<version>")
+        pins.append((episode, version))
+    return pins
+
+
+@dataclass
+class Config:
+    api_url: str = ""
+    api_key: str = ""
+    #: The episodes this server runs, each at one version.
+    pins: list[tuple[str, str]] = field(default_factory=list)
+    #: The label a run gets on Casuro when reset names none.
+    label: str = "OpenEnv"
+    #: How long `finish` waits for a running episode to be handed in before ending it.
+    handin_grace_s: float = 10.0
+    #: How long one `step` waits for a score (below the client's 60 s message timeout).
+    step_wait_s: float = 45.0
+    #: How long a run may take to be scored, over all `step` calls, before it is given up.
+    score_timeout_s: float = 900.0
+    poll_s: float = 2.0
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        return cls(
+            api_url=os.environ.get("CASURO_API_URL", "").strip(),
+            api_key=os.environ.get("CASURO_API_KEY", "").strip(),
+            pins=parse_pins(os.environ.get("CASURO_EPISODES", "")),
+            label=os.environ.get("CASURO_RUN_LABEL", "").strip() or "OpenEnv",
+            handin_grace_s=_number("CASURO_HANDIN_GRACE_S", 10.0),
+            step_wait_s=_number("CASURO_STEP_WAIT_S", 45.0),
+            score_timeout_s=_number("CASURO_SCORE_TIMEOUT_S", 900.0),
+            poll_s=_number("CASURO_POLL_S", 2.0),
+        )
+
+
+def goal_text(episode: Episode) -> str:
+    lines = [episode.headline] if episode.headline else []
+    lines += [f"- {fact}" for fact in episode.facts]
+    return "\n".join(lines)
+
+
+def criteria_scores(evaluators: list[dict[str, Any]]) -> dict[str, float]:
+    """Each criterion's score: the plain mean of the evaluators that scored it."""
+    seen: dict[str, list[float]] = {}
+    for evaluator in evaluators:
+        if evaluator.get("status") != "done":
+            continue
+        for criterion, value in (evaluator.get("criteria") or {}).items():
+            seen.setdefault(criterion, []).append(float(value))
+    return {criterion: sum(values) / len(values) for criterion, values in seen.items()}
+
+
+class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, EpisodeState]):
+    # Each session holds its own run and its own HTTP client.
+    SUPPORTS_CONCURRENT_SESSIONS = True
+
+    def __init__(
+        self,
+        config: Optional[Config] = None,
+        api_factory: Optional[Callable[[Config], CasuroApi]] = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        # Cheap and without side effects: the server also makes one to answer /schema and /metadata.
+        super().__init__()
+        self._config = config
+        self._api_factory = api_factory or (lambda c: CasuroApi(c.api_url, c.api_key))
+        self._api: Optional[CasuroApi] = None
+        self._clock = clock
+        self._sleep = sleep
+        self._state = EpisodeState(episode_id=str(uuid4()))
+        self._open: Optional[EpisodeObservation] = None
+        self._score_deadline = 0.0
+        self._final: Optional[EpisodeObservation] = None
+
+    # -- plumbing -----------------------------------------------------------
+
+    @property
+    def config(self) -> Config:
+        if self._config is None:
+            self._config = Config.from_env()
+        return self._config
+
+    @property
+    def api(self) -> CasuroApi:
+        if self._api is None:
+            self._api = self._api_factory(self.config)
+        return self._api
+
+    @property
+    def state(self) -> EpisodeState:
+        return self._state
+
+    def get_metadata(self) -> EnvironmentMetadata:
+        return EnvironmentMetadata(
+            name=ENV_NAME,
+            description=(
+                "Casuro episodes: realistic office-work situations an agent works in its own "
+                "browser, scored after it hands in. One step per episode."
+            ),
+            version=ENV_VERSION,
+            author="Casuro",
+            documentation_url="https://casuro.ai",
+        )
+
+    def _pin(self, episode: Optional[str]) -> tuple[str, str]:
+        pins = self.config.pins
+        if not pins:
+            raise ValueError("No episodes are pinned on this server (CASURO_EPISODES)")
+        if episode is None:
+            if len(pins) > 1:
+                raise ValueError(f"Name an episode: reset(episode=...) one of {[p[0] for p in pins]}")
+            return pins[0]
+        for pin in pins:
+            if pin[0] == episode:
+                return pin
+        raise ValueError(f"Episode {episode} is not pinned on this server")
+
+    def _observation(self, **fields: Any) -> EpisodeObservation:
+        base = self._open
+        carried = (
+            {
+                "run_id": base.run_id,
+                "url": base.url,
+                "goal": base.goal,
+                "episode": base.episode,
+                "episode_name": base.episode_name,
+                "version": base.version,
+                "minutes": base.minutes,
+                "expires_at": base.expires_at,
+            }
+            if base
+            else {}
+        )
+        metadata = {"run_id": carried.get("run_id"), "episode": carried.get("episode"), "version": carried.get("version")}
+        metadata.update(fields.pop("metadata", {}))
+        return EpisodeObservation(**{**carried, **fields, "metadata": metadata})
+
+    def _end_open_run(self) -> None:
+        """Abandons the session's run if it is still open: a run is never left behind."""
+        if self._open is None or self._state.phase != "open":
+            return
+        try:
+            self.api.abandon(self._open.run_id)
+        except CasuroApiError as error:
+            log.warning("Could not abandon run %s: %s", self._open.run_id, error.message)
+        self._state.phase = "done"
+
+    # -- the OpenEnv interface ---------------------------------------------
+
+    def reset(
+        self,
+        seed: Optional[int] = None,
+        episode_id: Optional[str] = None,
+        episode: Optional[str] = None,
+        label: Optional[str] = None,
+        evaluators: Optional[list[str]] = None,
+        **kwargs: Any,
+    ) -> EpisodeObservation:
+        """Starts a run. `seed` is accepted and ignored: the people in an episode answer from a model."""
+        self._end_open_run()
+        self._open = None
+        self._final = None
+        pinned, version = self._pin(episode)
+        listed = next((e for e in self.api.episodes() if e.id == pinned), None)
+        if listed is None:
+            raise ValueError(f"Episode {pinned} is not launched for this key's organization")
+        # The API refuses the run if the launched build is not this version.
+        started = self.api.start_run(pinned, version, label or self.config.label, evaluators)
+        self._state = EpisodeState(
+            episode_id=episode_id or started["runId"],
+            step_count=0,
+            run_id=started["runId"],
+            episode=pinned,
+            version=version,
+            phase="open",
+        )
+        self._open = EpisodeObservation(
+            run_id=started["runId"],
+            url=started["url"],
+            goal=goal_text(listed),
+            episode=pinned,
+            episode_name=listed.name,
+            version=version,
+            minutes=listed.minutes,
+            expires_at=started.get("expiresAt"),
+        )
+        return self._observation(
+            state="issued",
+            done=False,
+            reward=None,
+            metadata={
+                "criteria": [{"id": c.get("id"), "title": c.get("title"), "weight": c.get("weight")} for c in listed.criteria],
+                "evaluators": [e.get("kind") for e in listed.evaluators] if evaluators is None else evaluators,
+            },
+        )
+
+    def step(self, action: EpisodeAction, timeout_s: Optional[float] = None, **kwargs: Any) -> EpisodeObservation:
+        if self._open is None:
+            raise RuntimeError("No run: call reset first")
+        self._state.step_count += 1
+        if self._final is not None:
+            return self._final
+        if self._state.phase == "open":
+            self._close_run(action.command)
+        wait = self.config.step_wait_s if timeout_s is None else timeout_s
+        return self._await_score(wait)
+
+    def close(self) -> None:
+        self._end_open_run()
+        if self._api is not None:
+            self._api.close()
+            self._api = None
+
+    # -- finishing a run ----------------------------------------------------
+
+    def _close_run(self, command: str) -> None:
+        """Ends the run's open phase: handed in, or ended where it stands."""
+        run_id = self._open.run_id  # type: ignore[union-attr]
+        if command == "finish":
+            run = self.api.run(run_id)
+            deadline = self._clock() + self.config.handin_grace_s
+            # A running agent may have just handed in; give the record a moment to say so.
+            while run["state"] == "running" and self._clock() < deadline:
+                self._sleep(self.config.poll_s)
+                run = self.api.run(run_id)
+            if run["state"] in OPEN_STATES:
+                self.api.abandon(run_id)
+        else:
+            self.api.abandon(run_id)
+        self._state.phase = "scoring"
+        self._score_deadline = self._clock() + self.config.score_timeout_s
+
+    def _await_score(self, wait_s: float) -> EpisodeObservation:
+        run_id = self._open.run_id  # type: ignore[union-attr]
+        until = min(self._clock() + max(wait_s, 0.0), self._score_deadline)
+        while True:
+            scored = self.api.score(run_id)
+            final = self._final_from(scored)
+            if final is not None:
+                self._final = final
+                self._state.phase = "done"
+                return final
+            if self._clock() >= self._score_deadline:
+                self._final = self._observation(
+                    state="ended",
+                    done=True,
+                    reward=None,
+                    metadata={"error": "score_timeout", "pending": scored.get("pending", [])},
+                )
+                self._state.phase = "done"
+                return self._final
+            if self._clock() >= until:
+                return self._observation(
+                    state="scoring",
+                    done=False,
+                    reward=None,
+                    metadata={"pending": scored.get("pending", [])},
+                )
+            self._sleep(self.config.poll_s)
+
+    def _final_from(self, scored: dict[str, Any]) -> Optional[EpisodeObservation]:
+        """The last observation of a run, once its score is settled; None while it is not."""
+        state = scored.get("state")
+        evaluators = list(scored.get("evaluators") or [])
+        if state == "expired":
+            # The link was never opened: nothing was done, and nothing is scored.
+            return self._observation(state="ended", done=True, reward=0.0, metadata={"ended": "never_opened"})
+        if state != "finished" or scored.get("pending") or not evaluators:
+            # Still running, still being scored, or finished with its scoring not queued yet.
+            return None
+        run = self.api.run(self._open.run_id)  # type: ignore[union-attr]
+        details = {
+            "ended": run.get("endedReason", "handed_in"),
+            "overall": scored.get("overall"),
+            "criteria": criteria_scores(evaluators),
+            "evaluators": evaluators,
+            # The build the run took, as Casuro recorded it.
+            "version": run.get("version") or self._state.version,
+        }
+        if scored.get("overall") is None:
+            return self._observation(state="ended", done=True, reward=None, metadata={**details, "error": "scoring_failed"})
+        return self._observation(state="scored", done=True, reward=float(scored["overall"]), metadata=details)

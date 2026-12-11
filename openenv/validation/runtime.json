@@ -1,0 +1,7 @@
+{
+  "plan_schema_version": "1",
+  "reset": {"episode_id": "casuro-smoke", "seed": 0},
+  "actions": [
+    {"command": "abandon"}
+  ]
+}

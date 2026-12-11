@@ -1,0 +1,145 @@
+# Casuro episodes for OpenEnv
+
+An [OpenEnv](https://github.com/openenv/OpenEnv) environment server for
+Casuro episodes, built against `openenv` 1.0.0. You run the server where
+your API key can live; your trainer reaches it with OpenEnv's client.
+
+One episode is one step:
+
+1. `reset()` starts a run and returns a link and the goal.
+2. Your agent opens the link in its own browser and works the episode
+   until it hands in. The environment does not drive the browser.
+3. `step(EpisodeAction(command="finish"))` waits for the score and
+   returns `done`, the score as `reward` (0 to 1), and the score of each
+   rubric criterion in `metadata["criteria"]`.
+
+## Run the server
+
+Python 3.10 or newer. From this folder:
+
+```bash
+pip install -e .
+export CASURO_API_URL=...            # the environment API's address, given with your key
+export CASURO_API_KEY=...            # Settings > API keys
+export CASURO_EPISODES=<episode id>@<version>
+uvicorn server.app:app --host 127.0.0.1 --port 8000
+```
+
+Find an episode's id and current version with:
+
+```bash
+curl -s -H "Authorization: Bearer $CASURO_API_KEY" "$CASURO_API_URL/api/env/v1/episodes"
+```
+
+The server runs a run only at the version you pin. When the episode's
+owner launches a new version, `reset` is refused until you pin the new one,
+so scores from two versions are never mixed. Pin several episodes with a
+comma: `CASURO_EPISODES=ep_a@v1,ep_b@v7`, then `reset(episode="ep_a")`.
+
+Do not put the server on a public Hugging Face Space: the Space would hold
+your key. A container is in `server/Dockerfile`
+(`docker build -t casuro-episodes -f server/Dockerfile .`); pass the
+variables above at `docker run`.
+
+## Use it from a trainer
+
+```python
+from casuro_episodes import CasuroEpisodeEnv, EpisodeAction
+
+with CasuroEpisodeEnv(base_url="http://127.0.0.1:8000").sync() as env:
+    opened = env.reset()
+    run_my_agent(url=opened.observation.url, goal=opened.observation.goal)
+
+    result = env.step(EpisodeAction(command="finish"))
+    while not result.done:               # still being scored: ask again
+        result = env.step(EpisodeAction(command="finish"))
+
+    print(result.reward)                         # the run's score, 0 to 1
+    print(result.observation.metadata["criteria"])  # each criterion, 0 to 1
+```
+
+`scripts/live_run.py` does exactly this with you (or any agent) in the
+middle: it prints the link, waits for Enter, and prints the score.
+
+### Reset
+
+| Argument | Meaning |
+|---|---|
+| `episode` | Which pinned episode; needed only when several are pinned |
+| `label` | The run's name on Casuro (default `OpenEnv`, or `CASURO_RUN_LABEL`) |
+| `evaluators` | Score with fewer evaluators, e.g. `["basic_checks"]` to skip the judge and its cost |
+| `seed` | Accepted and ignored: the people in an episode answer from a model, so a run cannot be replayed |
+
+The observation carries `url`, `goal`, `run_id`, `episode`,
+`episode_name`, `version`, `minutes` (the time the agent has once it opens
+the link) and `expires_at` (when an unopened link stops working).
+`metadata["criteria"]` lists the rubric's criteria.
+
+### Step
+
+| Command | What it does |
+|---|---|
+| `finish` | The agent is done. Gives a running episode a few seconds to record its hand-in, ends it where it stands if it was not handed in, then waits for the score |
+| `abandon` | The agent failed. Ends the run now; what it did is still scored |
+
+One `step` waits at most 45 seconds (below the client's 60-second message
+timeout), then returns `done=False` with `state="scoring"` and the
+evaluators still pending in `metadata["pending"]`: call `step` again. After
+15 minutes in all, the run ends with `reward=None` and
+`metadata["error"]="score_timeout"`.
+
+The last observation's `metadata`:
+
+| Key | Meaning |
+|---|---|
+| `overall` | The run's score, the same as `reward` |
+| `criteria` | Each criterion's score, 0 to 1 |
+| `evaluators` | Each evaluator's own result: its kind and version, the judge's model, and its quotes from the run as evidence |
+| `ended` | `handed_in`, or why it was ended early: `abandoned`, `time`, `budget`, `never_opened` |
+| `version` | The episode version the run took |
+| `error` | `scoring_failed` or `score_timeout`; `reward` is then `None` |
+
+A link never opened ends with `reward=0.0`.
+
+### Sessions and runs
+
+A run lasts across calls, so the environment is reached over OpenEnv's
+WebSocket (what `CasuroEpisodeEnv` uses). The stateless HTTP `/reset` and
+`/step` answer 409. A session holds one run; a new `reset` or a closed
+session ends a run that is still open. A Casuro key may hold 5 runs open
+at once, so the server allows 5 sessions (`CASURO_MAX_SESSIONS`).
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CASURO_API_URL` | none | The environment API's address |
+| `CASURO_API_KEY` | none | Your organization's API key |
+| `CASURO_EPISODES` | none | `<id>@<version>`, comma separated |
+| `CASURO_RUN_LABEL` | `OpenEnv` | Each run's name on Casuro |
+| `CASURO_STEP_WAIT_S` | 45 | Longest wait of one `step` |
+| `CASURO_SCORE_TIMEOUT_S` | 900 | Longest wait for a score in all |
+| `CASURO_HANDIN_GRACE_S` | 10 | Time `finish` gives a running episode to record its hand-in |
+| `CASURO_MAX_SESSIONS` | 5 | Sessions (runs) open at once |
+
+## What does not fit OpenEnv
+
+- **One step per episode.** The agent works in its own browser, so a
+  trainer that expects an observation (a screenshot) after every action
+  sees only the start and the end.
+- **Not repeatable.** The people in an episode answer from a model, and
+  the judge is a model: two runs of the same agent can score differently.
+  `seed` is ignored, and the manifest declares the judge
+  (`capabilities.llm_judged`).
+- **Not self-contained.** The episode runs on Casuro, so the server needs
+  network access to it.
+
+## Tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+The tests run against a fake of Casuro's API and make no network calls.
+`openenv validate . --level static --skip-build` checks the manifest.
