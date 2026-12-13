@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from casuro_api import CasuroApi, CasuroApiError
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro, FakeClock
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro, FakeClock
 from sidecar import Config, Refused, ScoringFailed, Sidecar
 
 
@@ -62,6 +62,15 @@ def test_an_episode_not_launched_for_the_key_is_refused(tmp_path: Path) -> None:
     sidecar, _ = make(FakeCasuro(), tmp_path, episode="ep_other")
     with pytest.raises(Refused, match="not launched"):
         sidecar.ensure_run()
+
+
+def test_an_episode_pinned_by_its_public_slug_is_run_by_that_slug(tmp_path: Path) -> None:
+    fake = FakeCasuro()
+    sidecar, _ = make(fake, tmp_path, episode=SLUG)
+    sidecar.ensure_run()
+    [(_, _, body)] = [call for call in fake.calls if call[:2] == ("POST", "/runs")]
+    assert (body["episode"], body["version"]) == (SLUG, VERSION)
+    assert sidecar.describe()["episodeName"] == "First hour at the helpdesk"
 
 
 def test_the_open_run_limit_is_said_as_it_is(tmp_path: Path) -> None:

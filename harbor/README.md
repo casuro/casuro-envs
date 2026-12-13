@@ -1,8 +1,8 @@
 # Casuro episodes for Harbor
 
 [Harbor](https://github.com/harbor-framework/harbor) tasks for Casuro
-episodes, built against `harbor` 0.28.0. `generate.py` writes one task
-folder per episode, pinned to the episode's current version. Run it with
+episodes, built against `harbor` 0.28.0. `casuro-harbor-generate` writes
+one task folder per episode, pinned to the episode's current version. Run it with
 `harbor run` like any other task; its agent works the episode in a browser
 inside the task's container, and the trial's `reward.json` is Casuro's
 score.
@@ -34,37 +34,59 @@ it on its way out. A run is never left open.
 
 ## What you need
 
-- Docker with the Compose plugin (`docker compose version`), Python 3.12
-  or newer, and [uv](https://docs.astral.sh/uv/).
-- A Casuro organization with at least one launched episode, and an API key
-  for it (Settings > API keys in Casuro).
+- Docker with the Compose plugin (`docker compose version`) and Python
+  3.12 or newer.
+- A Casuro API key for an organization with a launched episode, or one
+  licensed to it (Settings > API keys in Casuro).
+- A key for the model your agent runs on, in the same shell (see
+  [Run it](#run-it)).
+
+Install the generator straight from git, with Harbor itself:
 
 ```bash
-uv sync
+uv tool install --with-executables-from harbor "git+https://github.com/casuro/casuro-envs#subdirectory=harbor"
+# or, into the environment you run Harbor from:
+pip install "git+https://github.com/casuro/casuro-envs#subdirectory=harbor"
 export CASURO_API_KEY=...     # your organization's key
 ```
 
+That installs `casuro-harbor-generate`, and `harbor` 0.28.0 with it. To
+work on the adapter itself, clone the repository and run `uv sync` in this
+folder, then prefix the commands below with `uv run`.
+
 The generator and the sidecar talk to Casuro's environment API at
 `https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
-address: an origin, or the full `/api/env/v1` address. Run the commands
-below with `uv run`, or activate `.venv` first.
+address: the full address, or an origin (`/api/env/v1` is added).
 
 ## Write a task
 
 ```bash
 curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes   # ids and versions
-python generate.py --episode <episode id> --version <version> --out tasks
+casuro-harbor-generate --episode <episode id or slug> --out tasks
+# tasks/first-hour-at-the-helpdesk  First hour at the helpdesk, version 3f9c...
 ```
 
-`--version` is optional; with it, the generator refuses an episode that has
-moved on to another version. The task folder is named after the episode
-and pinned to its version: when the episode's owner launches a new version,
-the sidecar is refused a run, so scores from two versions are never mixed.
-Generate the task again to take the new version.
+It prints each task folder it wrote, with the episode's name and version.
+The folder is named after the episode's name (lower case, hyphens), not
+after its id: `First hour at the helpdesk` becomes
+`tasks/first-hour-at-the-helpdesk`.
+
+An episode is named by its id or by its public slug (the last part of its
+address on Casuro's Hub); the task's runs send it to Casuro as it was
+given. Slugs work once Casuro's environment API lists and accepts them.
+
+The task is pinned to the episode's current version: the launched build, or
+the one your licence pins. `--version <version>` makes the generator refuse
+an episode that has moved on to another version. When the episode's owner
+launches a new version, the sidecar is refused a run, so scores from two
+versions are never mixed. Generate the task again to take the new version.
 
 | Option | Meaning |
 |---|---|
-| `--episode` | The episode; repeat it for several tasks |
+| `--episode` | The episode's id or public slug; repeat it for several tasks |
+| `--version` | Refuse unless this is the episode's current version |
+| `--out` | Where the task folders go (default `tasks`) |
+| `--force` | Replace a task folder that exists |
 | `--org` | The `org` of the task's `org/name` (default `casuro`) |
 | `--browser none` | No browser in the agent's container, for an agent that brings its own |
 | `--allowed-host` | Limit the agent's network to these hosts; repeatable. `casuro` is added for the sidecar |
@@ -79,11 +101,25 @@ the agent's container never sees either.
 ## Run it
 
 ```bash
-harbor run -p tasks/<episode> -a computer-1 -m <a computer-use model> --env docker
+export ANTHROPIC_API_KEY=...   # the key of your model's provider
+harbor run -p tasks/<task folder> -a computer-1 -m <a computer-use model> --env docker --job-name casuro
+cat jobs/casuro/*/verifier/reward.json
 ```
+
+`computer-1` calls the model itself, with the key Harbor finds in your
+shell for the model's provider: `ANTHROPIC_API_KEY` for an `anthropic/...`
+model, `OPENAI_API_KEY` for an OpenAI one (Harbor's own rules; `harbor run
+--dry-run` shows what it found). The task declares no host variables in
+`task.toml`, so `harbor run` asks nothing before the trial starts; Compose
+passes `CASURO_API_KEY` to the sidecar alone.
 
 `--ak start_url=http://casuro:8080/` makes `computer-1` start on the page
 instead of finding the address in the instruction.
+
+Each trial's results land under `jobs/<job name>/<trial>/` (Harbor's
+default `-o jobs`; the trial folder is the task's name and a short id):
+`verifier/reward.json`, and `artifacts/casuro/casuro.json` with the run's
+details.
 
 Each trial is one run on Casuro, charged to your organization: the
 episode's characters answer from a model, and the agent judge makes one
@@ -128,8 +164,8 @@ Set in `environment/docker-compose.yaml` by the generator:
 | Variable | Default | Meaning |
 |---|---|---|
 | `CASURO_API_KEY` | from your shell | Your organization's key |
-| `CASURO_API_URL` | from your shell, else `https://app.casuro.ai` | The environment API's address |
-| `CASURO_EPISODE`, `CASURO_VERSION` | the pinned episode | The only episode and version it runs |
+| `CASURO_API_URL` | from your shell, else `https://app.casuro.ai/api/env/v1` | The environment API's address |
+| `CASURO_EPISODE`, `CASURO_VERSION` | the pinned episode (id or slug) | The only episode and version it runs |
 | `CASURO_RUN_LABEL` | `Harbor` | The run's name on Casuro |
 | `CASURO_EVALUATORS` | all of the episode's | Comma separated, e.g. `basic_checks` |
 | `CASURO_SCORE_TIMEOUT_S` | 900 | Longest wait for a score |
@@ -138,7 +174,7 @@ Set in `environment/docker-compose.yaml` by the generator:
 ## What `harbor lint` says
 
 Observed with `harbor` 0.28.0 and Docker Compose available, on a task
-written by `generate.py` with `--browser none`. One finding with Harbor's
+written by the generator with `--browser none`. One finding with Harbor's
 default rules, by design:
 
 - `shared-verifier`: the verifier runs in the agent's container. It only
@@ -156,9 +192,9 @@ Harbor's default and what `computer-1`'s own example does.
   differently.
 - **An oracle run.** There is no `solution/`, because solving an episode
   takes an agent working it. `harbor run -a oracle` has nothing to run.
-- **Publishing to Harbor's registry.** There is no `dataset.toml`, and the
-  sidecar image is built locally from `environment/sidecar/`, not pulled
-  from a registry.
+- **Harbor's registry.** The tasks are not published there: there is no
+  `dataset.toml`, and the sidecar image is built locally from
+  `environment/sidecar/`, not pulled from a container registry.
 
 - **Not self-contained.** The episode runs on Casuro, so the sidecar needs
   network access to Casuro's API, and the browser to the run page. Harbor's
@@ -174,10 +210,10 @@ uv sync
 uv run pytest                            # against a fake of Casuro's API, no network
 uv run ruff check . && uv run mypy
 uv run python scripts/fake_trial.py      # three Harbor trials on local Docker against the fake
-uv run harbor lint tasks/<episode>
+uv run harbor lint tasks/<task folder>
 ```
 
-The 46 tests pass. `scripts/fake_trial.py` passes on Docker Desktop for
+The 50 tests pass. `scripts/fake_trial.py` passes on Docker Desktop for
 macOS: all three trials give the expected reward, the sidecar's copy
 matches, and no run is left open. The desktop image (`--browser desktop`,
 the default) and `computer-1` have not been run yet, because that needs a
@@ -196,5 +232,5 @@ have played the episode and handed in, then prints the reward and each
 criterion's score.
 
 ```bash
-python scripts/live_run.py --episode <id> --version <version> --key-file <file holding the key>
+uv run python scripts/live_run.py --episode <id or slug> [--version <version>] --key-file <file holding the key>
 ```

@@ -1,9 +1,9 @@
 """Writes a Harbor task folder for a Casuro episode, pinned to its current version.
 
-    export CASURO_API_KEY=...   # CASURO_API_URL overrides https://app.casuro.ai
-    python generate.py --episode <episode id> --out tasks
+    export CASURO_API_KEY=...   # CASURO_API_URL overrides https://app.casuro.ai/api/env/v1
+    casuro-harbor-generate --episode <episode id or slug> --out tasks
 
-reads GET /api/env/v1/episodes once and writes tasks/<episode-slug>/:
+reads GET /api/env/v1/episodes once and writes tasks/<the episode's name, slugified>/:
 
     instruction.md                 the address to open, and the episode's goal
     task.toml                      pins, timeouts, the collect hook, the sidecar's artifacts
@@ -33,13 +33,16 @@ from typing import TYPE_CHECKING, Any
 
 HERE = Path(__file__).resolve().parent
 TEMPLATE = HERE / "template"
+#: The sidecar's image: its Dockerfile, its server and the API client, copied whole into each task.
 SIDECAR = HERE / "sidecar"
-# The same client the OpenEnv adapter uses: one copy in the repository.
-API_CLIENT = HERE.parent / "openenv" / "casuro_api.py"
+SIDECAR_FILES = ("Dockerfile", "sidecar.py", "casuro_api.py")
+#: The OpenEnv adapter's client, kept here as a copy so this package installs on its own.
+#: The tests hold the two copies byte for byte the same.
+API_CLIENT = SIDECAR / "casuro_api.py"
 
 
 def _load_api_client() -> ModuleType:
-    """openenv/casuro_api.py as the module `casuro_api`, the name the sidecar imports it by."""
+    """The sidecar's API client as the module `casuro_api`, the name the sidecar imports it by."""
     if "casuro_api" not in sys.modules:
         spec = importlib.util.spec_from_file_location("casuro_api", API_CLIENT)
         assert spec is not None and spec.loader is not None
@@ -50,12 +53,13 @@ def _load_api_client() -> ModuleType:
 
 
 if TYPE_CHECKING:
-    from casuro_api import CasuroApi, CasuroApiError, Episode
+    from casuro_api import CasuroApi, CasuroApiError, Episode, find_episode
 else:
     _client = _load_api_client()
     CasuroApi = _client.CasuroApi
     CasuroApiError = _client.CasuroApiError
     Episode = _client.Episode
+    find_episode = _client.find_episode
 
 # The run's minutes are the episode's own clock; this covers the browser starting and the page loading.
 AGENT_MARGIN_S = 300
@@ -103,9 +107,15 @@ def quoted(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def generate(episode: Episode, out: Path, options: Options | None = None, *, force: bool = False) -> Path:
-    """Writes the task folder for `episode` at the version it carries; returns the folder."""
+def generate(
+    episode: Episode, out: Path, options: Options | None = None, *, force: bool = False, pinned: str | None = None
+) -> Path:
+    """Writes the task folder for `episode` at the version it carries; returns the folder.
+
+    `pinned` is how the caller named the episode (its id or its public slug): the task's runs
+    name it that way to the API. Its id when not given."""
     options = options or Options()
+    pinned = pinned or episode.id
     if options.browser not in BROWSERS:
         raise ValueError(f"browser must be one of {BROWSERS}")
     slug = slugify(episode.name)
@@ -125,9 +135,9 @@ def generate(episode: Episode, out: Path, options: Options | None = None, *, for
         "name": episode.name,
         "minutes": str(minutes),
         "goal": goal_text(episode),
-        "raw_episode": episode.id,
+        "raw_episode": pinned,
         "raw_version": episode.version,
-        "episode": quoted(episode.id),
+        "episode": quoted(pinned),
         "version": quoted(episode.version),
         "task_name": quoted(f"{options.org}/{slug}"),
         "description": quoted(f"Casuro episode: {episode.name}. Work in a simulated workplace in the browser and hand in."),
@@ -151,15 +161,19 @@ def generate(episode: Episode, out: Path, options: Options | None = None, *, for
     (folder / "tests" / "test.sh").chmod(0o755)
     dockerfile = "Dockerfile.desktop" if options.browser == "desktop" else "Dockerfile.minimal"
     shutil.copyfile(TEMPLATE / "environment" / dockerfile, folder / "environment" / "Dockerfile")
-    for source in (SIDECAR / "Dockerfile", SIDECAR / "sidecar.py", API_CLIENT):
-        shutil.copyfile(source, folder / "environment" / "sidecar" / source.name)
+    for name in SIDECAR_FILES:
+        shutil.copyfile(SIDECAR / name, folder / "environment" / "sidecar" / name)
     return folder
 
 
 def main(argv: list[str] | None = None, transport: Any = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--episode", action="append", required=True, help="an episode id from GET /episodes; repeatable")
-    parser.add_argument("--version", help="refuse unless the episode's launched version is this one")
+    parser = argparse.ArgumentParser(
+        prog="casuro-harbor-generate", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--episode", action="append", required=True, help="an episode's id from GET /episodes, or its public slug; repeatable"
+    )
+    parser.add_argument("--version", help="refuse unless the episode's current version is this one (default: take it)")
     parser.add_argument("--out", type=Path, default=Path("tasks"))
     parser.add_argument("--org", default="casuro", help="the org of the task's org/name (default casuro)")
     parser.add_argument(
@@ -185,7 +199,7 @@ def main(argv: list[str] | None = None, transport: Any = None) -> int:
         print(error, file=sys.stderr)
         return 1
     try:
-        listed = {e.id: e for e in api.episodes()}
+        listed = api.episodes()
     except CasuroApiError as error:
         print(f"Could not list episodes: {error}", file=sys.stderr)
         return 1
@@ -199,15 +213,15 @@ def main(argv: list[str] | None = None, transport: Any = None) -> int:
         label=args.label,
         score_timeout_s=args.score_timeout,
     )
-    for episode_id in args.episode:
-        episode = listed.get(episode_id)
+    for pinned in args.episode:
+        episode = find_episode(listed, pinned)
         if episode is None:
-            print(f"Episode {episode_id} is not launched for this key's organization", file=sys.stderr)
+            print(f"Episode {pinned} is not launched for, or licensed to, this key's organization", file=sys.stderr)
             return 1
         if args.version and episode.version != args.version:
-            print(f"Episode {episode_id} is launched at version {episode.version}, not {args.version}", file=sys.stderr)
+            print(f"Episode {pinned} runs at version {episode.version}, not {args.version}", file=sys.stderr)
             return 1
-        folder = generate(episode, args.out, options, force=args.force)
+        folder = generate(episode, args.out, options, force=args.force, pinned=pinned)
         print(f"{folder}  {episode.name}, version {episode.version}")
     return 0
 

@@ -25,10 +25,10 @@ import sys
 import tempfile
 from pathlib import Path
 
+from casuro_harbor import generate
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "tests"))
-import generate  # noqa: E402
 from fake_casuro import EPISODE, KEY, FakeCasuro  # noqa: E402
 
 HOST = "host.docker.internal"

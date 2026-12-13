@@ -19,6 +19,8 @@ import httpx
 
 KEY = "csr_test_secret_key_0123456789"
 EPISODE = "ep_helpdesk"
+#: The episode's public slug, which the API lists and takes in place of its id.
+SLUG = "first-hour"
 VERSION = "hash-1"
 PREFIX = "/api/env/v1"
 
@@ -115,6 +117,7 @@ class FakeCasuro:
                 "episodes": [
                     {
                         "id": EPISODE,
+                        "slug": SLUG,
                         "name": "First hour at the helpdesk",
                         "version": self.launched_version,
                         "minutes": 20,
@@ -131,7 +134,7 @@ class FakeCasuro:
                 ]
             }
         if method == "POST" and path == "/runs":
-            if body.get("episode") != EPISODE:
+            if body.get("episode") not in (EPISODE, SLUG):
                 return 400, {"error": "No launched episode with that id"}
             if body.get("version") is not None and body["version"] != self.launched_version:
                 return 400, {"error": f"This episode's launched version is {self.launched_version}, not {body['version']}"}

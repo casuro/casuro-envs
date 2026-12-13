@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from casuro_api import CasuroApi, CasuroApiError, Episode
+from casuro_api import CasuroApi, CasuroApiError, Episode, find_episode
 
 log = logging.getLogger("casuro-sidecar")
 
@@ -198,10 +198,11 @@ class Sidecar:
             if self._closed:
                 raise Refused("The agent phase is over; this trial's run can no longer be opened")
             if self._run is None:
-                episode = next((e for e in self.api.episodes() if e.id == self.config.episode), None)
+                # The episode as pinned: its id or its public slug, sent to the API as it is.
+                episode = find_episode(self.api.episodes(), self.config.episode)
                 if episode is None:
-                    raise Refused(f"Episode {self.config.episode} is not launched for this key's organization")
-                # The API refuses the run if the launched build is not the pinned version.
+                    raise Refused(f"Episode {self.config.episode} is not launched for, or licensed to, this key's organization")
+                # The API refuses the run if the build a run takes now is not the pinned version.
                 started = self.api.start_run(self.config.episode, self.config.version, self.config.label, self.config.evaluators)
                 self._episode = episode
                 self._run = started

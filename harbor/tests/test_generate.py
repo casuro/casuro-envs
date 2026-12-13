@@ -1,4 +1,4 @@
-"""The task folder generate.py writes, read back with Harbor's own task model and lint rules."""
+"""The task folder the generator writes, read back with Harbor's own task model and lint rules."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from harbor.lint.runner import lint_task
 from harbor.models.task.config import NetworkMode, VerifierEnvironmentMode
 from harbor.models.task.task import Task
 
-import generate
 from casuro_api import CasuroApi, Episode
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro
-from generate import Options
+from casuro_harbor import generate
+from casuro_harbor.generate import Options
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -89,8 +89,8 @@ def test_nothing_in_the_folder_holds_a_key(tmp_path: Path, monkeypatch: pytest.M
 def test_the_sidecar_ships_inside_the_task_with_the_shared_client(task: Path) -> None:
     sidecar = task / "environment" / "sidecar"
     assert sorted(p.name for p in sidecar.iterdir()) == ["Dockerfile", "casuro_api.py", "sidecar.py"]
-    assert (sidecar / "casuro_api.py").read_bytes() == (REPO / "openenv" / "casuro_api.py").read_bytes()
-    assert (sidecar / "sidecar.py").read_bytes() == (REPO / "harbor" / "sidecar" / "sidecar.py").read_bytes()
+    for name in ("casuro_api.py", "sidecar.py", "Dockerfile"):
+        assert (sidecar / name).read_bytes() == (generate.SIDECAR / name).read_bytes()
     assert os.access(task / "tests" / "test.sh", os.X_OK)
     assert "curl" in (task / "tests" / "test.sh").read_text()
 
@@ -162,7 +162,7 @@ def test_the_command_line_pins_the_launched_version(
     assert generate.main(["--episode", EPISODE, "--version", VERSION, "--out", str(out)], transport=fake.transport()) == 0
     assert Task(out / "first-hour-at-the-helpdesk").config.metadata["casuro_version"] == VERSION
     assert generate.main(["--episode", EPISODE, "--version", "hash-0", "--out", str(out)], transport=fake.transport()) == 1
-    assert "launched at version hash-1, not hash-0" in capsys.readouterr().err
+    assert "runs at version hash-1, not hash-0" in capsys.readouterr().err
     assert generate.main(["--episode", "ep_other", "--out", str(out)], transport=fake.transport()) == 1
     assert [(method, path) for method, path, _ in fake.calls] == [("GET", "/episodes")] * 3
 
@@ -171,3 +171,37 @@ def test_the_command_line_needs_the_api_key(monkeypatch: pytest.MonkeyPatch, cap
     monkeypatch.delenv("CASURO_API_KEY", raising=False)
     assert generate.main(["--episode", EPISODE]) == 1
     assert "CASURO_API_KEY" in capsys.readouterr().err
+
+
+def test_the_api_client_is_the_openenv_adapter_s_own(task: Path) -> None:
+    # One client in the repository, kept as a copy here so this package installs on its own.
+    assert generate.API_CLIENT.read_bytes() == (REPO / "openenv" / "casuro_api.py").read_bytes(), (
+        "harbor/casuro_harbor/sidecar/casuro_api.py differs from openenv/casuro_api.py: copy the OpenEnv one over"
+    )
+
+
+def test_without_a_version_the_command_line_pins_the_current_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CASURO_API_URL", "https://casuro.example")
+    monkeypatch.setenv("CASURO_API_KEY", KEY)
+    fake = FakeCasuro(launched_version="hash-7")
+    out = tmp_path / "tasks"
+    assert generate.main(["--episode", EPISODE, "--out", str(out)], transport=fake.transport()) == 0
+    assert Task(out / "first-hour-at-the-helpdesk").config.metadata["casuro_version"] == "hash-7"
+    compose = yaml.safe_load((out / "first-hour-at-the-helpdesk" / "environment" / "docker-compose.yaml").read_text())
+    assert compose["services"]["casuro"]["environment"]["CASURO_VERSION"] == "hash-7"
+    assert f"{out / 'first-hour-at-the-helpdesk'}  First hour at the helpdesk, version hash-7" in capsys.readouterr().out
+
+
+def test_an_episode_named_by_its_public_slug_is_pinned_as_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CASURO_API_URL", "https://casuro.example")
+    monkeypatch.setenv("CASURO_API_KEY", KEY)
+    out = tmp_path / "tasks"
+    assert generate.main(["--episode", SLUG, "--out", str(out)], transport=FakeCasuro().transport()) == 0
+    folder = out / "first-hour-at-the-helpdesk"
+    # The folder is named after the episode's name, whichever way the episode was named.
+    assert Task(folder).config.metadata["casuro_episode"] == SLUG
+    compose = yaml.safe_load((folder / "environment" / "docker-compose.yaml").read_text())
+    assert compose["services"]["casuro"]["environment"]["CASURO_EPISODE"] == SLUG
+    assert generate.main(["--episode", "unknown-slug", "--out", str(out)], transport=FakeCasuro().transport()) == 1
