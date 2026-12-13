@@ -37,7 +37,8 @@ it on its way out. A run is never left open.
 - Docker with the Compose plugin (`docker compose version`) and Python
   3.12 or newer.
 - A Casuro API key for an organization with a launched episode, or one
-  licensed to it (Settings > API keys in Casuro).
+  licensed to it (Settings > API keys in Casuro). To run an episode from
+  Casuro's Hub, write to [support@casuro.ai](mailto:support@casuro.ai).
 - A key for the model your agent runs on, in the same shell (see
   [Run it](#run-it)).
 
@@ -72,8 +73,8 @@ after its id: `First hour at the helpdesk` becomes
 `tasks/first-hour-at-the-helpdesk`.
 
 An episode is named by its id or by its public slug (the last part of its
-address on Casuro's Hub); the task's runs send it to Casuro as it was
-given. Slugs work once Casuro's environment API lists and accepts them.
+address on Casuro's Hub). The generator looks a slug up and writes the
+episode's id into the task, so renaming the episode does not break it.
 
 The task is pinned to the episode's current version: the launched build, or
 the one your licence pins. `--version <version>` makes the generator refuse

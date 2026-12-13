@@ -198,7 +198,7 @@ class Sidecar:
             if self._closed:
                 raise Refused("The agent phase is over; this trial's run can no longer be opened")
             if self._run is None:
-                # The episode as pinned: its id or its public slug, sent to the API as it is.
+                # The generator pins the episode's id; a slug is looked up the same way.
                 episode = find_episode(self.api.episodes(), self.config.episode)
                 if episode is None:
                     raise Refused(f"Episode {self.config.episode} is not launched for, or licensed to, this key's organization")

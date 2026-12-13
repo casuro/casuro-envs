@@ -98,13 +98,15 @@ def test_an_episode_pinned_without_a_version_runs_at_the_current_one(fake: FakeC
 
 
 @pytest.mark.parametrize("pin", [SLUG, f"{SLUG}@{VERSION}"])
-def test_an_episode_can_be_pinned_by_its_public_slug_which_goes_to_the_api_as_it_is(fake: FakeCasuro, pin: str) -> None:
+def test_an_episode_pinned_by_its_public_slug_is_run_by_its_id(fake: FakeCasuro, pin: str) -> None:
     task = one_task(pin)
-    assert (task.data.id, task.data.episode, task.data.version, task.data.name) == (EPISODE, SLUG, VERSION, "Refund day")
+    assert (task.data.id, task.data.episode, task.data.version, task.data.name) == (EPISODE, EPISODE, VERSION, "Refund day")
+    # A rename after load does not break the task: it holds the id.
+    fake.slug = "refund-day-renamed"
     trace = new_trace(task)
     asyncio.run(task.setup(trace, FakeRuntime()))
-    assert fake.calls[-1] == ("POST", "/runs", {"episode": SLUG, "version": VERSION, "label": f"verifiers {trace.id[:12]}"})
-    assert trace.info["casuro"]["episode"] == SLUG
+    assert fake.calls[-1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": f"verifiers {trace.id[:12]}"})
+    assert trace.info["casuro"]["episode"] == EPISODE
 
 
 # -- setup --------------------------------------------------------------------

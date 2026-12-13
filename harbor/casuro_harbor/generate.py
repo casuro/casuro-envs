@@ -107,15 +107,11 @@ def quoted(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def generate(
-    episode: Episode, out: Path, options: Options | None = None, *, force: bool = False, pinned: str | None = None
-) -> Path:
+def generate(episode: Episode, out: Path, options: Options | None = None, *, force: bool = False) -> Path:
     """Writes the task folder for `episode` at the version it carries; returns the folder.
 
-    `pinned` is how the caller named the episode (its id or its public slug): the task's runs
-    name it that way to the API. Its id when not given."""
+    The task names the episode by its id, however the caller named it, so a rename does not break it."""
     options = options or Options()
-    pinned = pinned or episode.id
     if options.browser not in BROWSERS:
         raise ValueError(f"browser must be one of {BROWSERS}")
     slug = slugify(episode.name)
@@ -135,9 +131,9 @@ def generate(
         "name": episode.name,
         "minutes": str(minutes),
         "goal": goal_text(episode),
-        "raw_episode": pinned,
+        "raw_episode": episode.id,
         "raw_version": episode.version,
-        "episode": quoted(pinned),
+        "episode": quoted(episode.id),
         "version": quoted(episode.version),
         "task_name": quoted(f"{options.org}/{slug}"),
         "description": quoted(f"Casuro episode: {episode.name}. Work in a simulated workplace in the browser and hand in."),
@@ -221,7 +217,7 @@ def main(argv: list[str] | None = None, transport: Any = None) -> int:
         if args.version and episode.version != args.version:
             print(f"Episode {pinned} runs at version {episode.version}, not {args.version}", file=sys.stderr)
             return 1
-        folder = generate(episode, args.out, options, force=args.force, pinned=pinned)
+        folder = generate(episode, args.out, options, force=args.force)
         print(f"{folder}  {episode.name}, version {episode.version}")
     return 0
 

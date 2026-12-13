@@ -51,9 +51,9 @@ curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env
 ```
 
 An episode is named by its id or by its public slug (the last part of its
-address on Casuro's Hub); either is sent to Casuro as it is. Slugs work
-once Casuro's environment API lists and accepts them (`GET /episodes`
-must list each episode's `slug`).
+address on Casuro's Hub). The server looks a slug up at the episode's first
+run and keeps its id for as long as it runs, so renaming the episode does
+not break the pin. Runs and observations name the episode by its id.
 
 Pin a version with `@`: `CASURO_EPISODES=<episode>@<version>`. Without
 one, the server runs the episode at its current version: the launched
@@ -176,7 +176,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-The 21 tests run against a fake of Casuro's API and make no network calls.
+The 22 tests run against a fake of Casuro's API and make no network calls.
 They include a full run over OpenEnv's real server and WebSocket,
 in-process.
 

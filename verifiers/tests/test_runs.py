@@ -83,3 +83,42 @@ def test_the_env_defaults_to_a_browser_agent_in_docker() -> None:
     # Overrides from the command line win.
     local = CasuroEnvConfig.model_validate({"agent": {"runtime": {"type": "subprocess"}, "harness": {"id": "null"}}})
     assert (local.agent.runtime.type, local.agent.harness.id) == ("subprocess", "null")
+
+
+def test_the_env_plays_at_most_five_episodes_at_once_by_default(fake: FakeCasuro) -> None:
+    """vf-run's default of 128 at once would otherwise have the sixth run refused."""
+    playing, most = 0, 0
+
+    class SlowAgent:
+        async def run(self, task) -> None:
+            nonlocal playing, most
+            trace, runtime = new_trace(task), FakeRuntime()
+            await task.setup(trace, runtime)
+            playing += 1
+            most = max(most, playing)
+            await asyncio.sleep(0.02)
+            playing -= 1
+            fake.open(trace.info["casuro"]["run_id"])
+            fake.hand_in(trace.info["casuro"]["run_id"])
+            await task.finalize(trace, runtime)
+
+    env = CasuroEnv.__new__(CasuroEnv)
+    env.config = CasuroEnvConfig()
+    assert env.config.max_open_runs == 5
+    task = one_task()
+
+    async def play_many() -> None:
+        await asyncio.gather(*(env.run(task, SimpleNamespace(agent=SlowAgent())) for _ in range(12)))
+
+    asyncio.run(play_many())
+    assert most == 5
+    assert len(fake.runs) == 12
+    assert fake.open_runs() == []
+    assert not any("runs open" in str(c) for c in fake.calls)
+
+
+def test_the_open_run_cap_can_be_lowered_or_lifted() -> None:
+    assert CasuroEnvConfig.model_validate({"max_open_runs": 2}).max_open_runs == 2
+    assert CasuroEnvConfig.model_validate({"max_open_runs": None}).max_open_runs is None
+    with pytest.raises(ValueError):
+        CasuroEnvConfig.model_validate({"max_open_runs": 0})

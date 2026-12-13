@@ -66,7 +66,7 @@ curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env
 ## Run
 
 ```bash
-vf-run casuro-verifiers -m <model> -n 1 -r 1 -c 5 \
+vf-run casuro-verifiers -m <model> -n 1 -r 1 \
   --env.taskset.episodes '["<episode id or slug>"]'
 ```
 
@@ -82,11 +82,14 @@ The run folder is `<env>--<model>--<harness>--<short id>`.
   way, when the episode's owner launches a new version during a run, its
   next rollouts are refused rather than mixed in: load again to take it.
 - **Slugs.** An episode's public slug is the last part of its address on
-  Casuro's Hub. It is sent to Casuro as it is, and works once Casuro's
-  environment API lists and accepts slugs.
-- **Five runs at once.** A Casuro key may hold 5 runs open. `vf-run` runs
-  up to 128 rollouts at once by default (`-c`, `--max-concurrent`), so pass
-  `-c 5` or fewer. A sixth run is refused with "This key has 5 runs open".
+  Casuro's Hub. Loading looks it up and the task keeps the episode's id, so
+  renaming the episode does not break it.
+- **Five runs at once.** A Casuro key may hold 5 runs open, and `vf-run`
+  plays up to 128 episodes at once by default (`-c`). So the environment
+  plays at most 5 at a time in each process; the others wait before their
+  agent and container start. `--env.max_open_runs <n>` lowers that, for
+  example when several processes share one key (their total must stay at 5
+  or below).
 - **The agent.** The defaults are the `browser-use` harness on local Docker,
   in Microsoft's Playwright image (it carries Chromium), pinned by digest.
   Override them with `--env.agent.harness.id` and `--env.agent.runtime.*`.
@@ -174,7 +177,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-The 41 tests run against a fake of Casuro's API served on this machine and
+The 43 tests run against a fake of Casuro's API served on this machine and
 make no other network calls. They include `vf-validate`, `vf-run` with a
 crashing agent, and `scripts/live_run.py`, each run as you would run it.
 The `browser-use` harness inside the Playwright image has not been run in

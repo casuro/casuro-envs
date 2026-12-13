@@ -85,13 +85,24 @@ def test_the_resolved_version_holds_for_every_session_until_the_server_restarts(
     assert restarted.reset().version == "hash-2"
 
 
-def test_an_episode_can_be_pinned_by_its_public_slug_which_goes_to_the_api_as_it_is():
+def test_an_episode_can_be_pinned_by_its_public_slug_and_is_run_by_its_id():
     fake = FakeCasuro()
     env, _ = make(fake, pins=[(SLUG, None)])
     obs = env.reset(episode=SLUG)
-    assert fake.calls[1] == ("POST", "/runs", {"episode": SLUG, "version": VERSION, "label": "OpenEnv"})
-    assert (obs.episode, obs.episode_name, obs.version) == (SLUG, "Refund day", VERSION)
+    assert fake.calls[1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": "OpenEnv"})
+    assert (obs.episode, obs.episode_name, obs.version) == (EPISODE, "Refund day", VERSION)
     assert obs.goal.startswith("Clear the refund queue")
+
+
+def test_a_slug_pin_survives_a_rename_once_its_id_is_known():
+    fake = FakeCasuro()
+    first, _ = make(fake, pins=[(SLUG, None)])
+    first.reset()
+    fake.slug = "refund-day-renamed"
+    # Another session of the same server finds the episode by the id its first run kept.
+    second, _ = make(fake, pins=[(SLUG, None)])
+    assert second.reset().episode == EPISODE
+    assert [c[2]["episode"] for c in fake.calls if c[:2] == ("POST", "/runs")] == [EPISODE, EPISODE]
 
 
 def test_an_episode_neither_listed_by_id_nor_by_slug_is_refused():

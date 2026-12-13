@@ -33,7 +33,8 @@ All three follow the same rules:
 ## What you need
 
 - **A Casuro organization** with a launched episode, or with an episode
-  licensed to it by the episode's owner.
+  licensed to it by the episode's owner. To run an episode from Casuro's
+  Hub, write to [support@casuro.ai](mailto:support@casuro.ai).
 - **An API key** for that organization. In [Casuro](https://app.casuro.ai),
   go to Settings > API keys. Runs are charged to your organization in Casuro
   credits.
@@ -53,8 +54,8 @@ curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env
 ```
 
 Every adapter names an episode by its id or by its public slug (the last
-part of its address on Casuro's Hub) and sends it to Casuro as it is.
-Slugs work once Casuro's environment API lists and accepts them. A version
+part of its address on Casuro's Hub). A slug is looked up once and the
+episode's id is kept, so renaming the episode does not break a pin. A version
 is optional everywhere: `<episode>@<version>` pins one.
 
 ## Quick start
@@ -85,12 +86,12 @@ by default; see the adapter's README for another endpoint).
 ```bash
 pip install "git+https://github.com/casuro/casuro-envs#subdirectory=verifiers"
 export CASURO_API_KEY=...
-vf-run casuro-verifiers -m <model> -n 1 -r 1 -c 5 \
+vf-run casuro-verifiers -m <model> -n 1 -r 1 \
   --env.taskset.episodes '["<episode id or slug>"]'
 ```
 
-`-c 5`: a key may hold 5 runs open, and `vf-run` runs 128 at once by
-default. The default agent is verifiers' `browser-use` harness on local
+A key may hold 5 runs open, so the environment plays at most 5 episodes at
+once, whatever `vf-run`'s `-c`. The default agent is verifiers' `browser-use` harness on local
 Docker. The reward is `casuro`, and each rubric criterion is a metric;
 traces land in `outputs/<run>/traces.jsonl`. See
 [`verifiers/README.md`](verifiers/README.md).

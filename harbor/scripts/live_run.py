@@ -64,7 +64,7 @@ def main() -> int:
         print(f"Episode {args.episode} runs at version {episode.version}, not {args.version}", file=sys.stderr)
         return 1
     options = generate.Options(browser="none", label="Harbor live", evaluators=["basic_checks"] if args.checks_only else None)
-    task = generate.generate(episode, args.out / "tasks", options, force=True, pinned=args.episode)
+    task = generate.generate(episode, args.out / "tasks", options, force=True)
 
     job_name = f"casuro-live-{time.strftime('%Y%m%d-%H%M%S')}"
     jobs = args.out / "jobs"

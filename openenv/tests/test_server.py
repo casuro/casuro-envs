@@ -64,8 +64,8 @@ def test_a_slug_pinned_without_a_version_runs_at_the_current_version(client, fak
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "reset", "data": {}})
         observation = ws.receive_json()["data"]["observation"]
-        assert (observation["episode"], observation["version"]) == (SLUG, VERSION)
-    assert ("POST", "/runs", {"episode": SLUG, "version": VERSION, "label": "OpenEnv"}) in fake.calls
+        assert (observation["episode"], observation["version"]) == (EPISODE, VERSION)
+    assert ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": "OpenEnv"}) in fake.calls
 
 
 def test_a_dropped_session_abandons_its_run(client, fake):

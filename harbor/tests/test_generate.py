@@ -194,14 +194,14 @@ def test_without_a_version_the_command_line_pins_the_current_one(
     assert f"{out / 'first-hour-at-the-helpdesk'}  First hour at the helpdesk, version hash-7" in capsys.readouterr().out
 
 
-def test_an_episode_named_by_its_public_slug_is_pinned_as_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_episode_named_by_its_public_slug_is_pinned_by_its_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CASURO_API_URL", "https://casuro.example")
     monkeypatch.setenv("CASURO_API_KEY", KEY)
     out = tmp_path / "tasks"
     assert generate.main(["--episode", SLUG, "--out", str(out)], transport=FakeCasuro().transport()) == 0
     folder = out / "first-hour-at-the-helpdesk"
-    # The folder is named after the episode's name, whichever way the episode was named.
-    assert Task(folder).config.metadata["casuro_episode"] == SLUG
+    # The folder is named after the episode's name; the task holds its id, so a rename does not break it.
+    assert Task(folder).config.metadata["casuro_episode"] == EPISODE
     compose = yaml.safe_load((folder / "environment" / "docker-compose.yaml").read_text())
-    assert compose["services"]["casuro"]["environment"]["CASURO_EPISODE"] == SLUG
+    assert compose["services"]["casuro"]["environment"]["CASURO_EPISODE"] == EPISODE
     assert generate.main(["--episode", "unknown-slug", "--out", str(out)], transport=FakeCasuro().transport()) == 1

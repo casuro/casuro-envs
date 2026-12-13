@@ -26,6 +26,8 @@ class FakeRun:
 class FakeCasuro:
     def __init__(self, launched_version: str = VERSION):
         self.launched_version = launched_version
+        #: The episode's public slug now: renaming the episode changes it.
+        self.slug = SLUG
         self.runs: dict[str, FakeRun] = {}
         self.calls: list[tuple[str, str, Any]] = []
         self.seen_keys: set[str] = set()
@@ -94,7 +96,7 @@ class FakeCasuro:
                     "episodes": [
                         {
                             "id": EPISODE,
-                            "slug": SLUG,
+                            "slug": self.slug,
                             "name": "Refund day",
                             "version": self.launched_version,
                             "minutes": 20,
@@ -109,7 +111,7 @@ class FakeCasuro:
                 },
             )
         if request.method == "POST" and path == "/runs":
-            if body.get("episode") not in (EPISODE, SLUG):
+            if body.get("episode") not in (EPISODE, self.slug):
                 return httpx.Response(400, json={"error": "No launched episode with that id"})
             if "version" in body and body["version"] != self.launched_version:
                 return httpx.Response(

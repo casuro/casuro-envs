@@ -41,7 +41,8 @@ Hand in before you stop. Then reply with one line saying what you did."""
 
 class CasuroData(vf.TaskData):
     episode: str
-    """The episode as pinned: its id or its public slug on Casuro, sent to the API as it is."""
+    """The episode's id on Casuro, looked up once at load when it was pinned by its public slug,
+    so a rename does not break the task."""
     version: str
     """The episode version this task runs, and the only one it will run: pinned, or the current
     one when the taskset was loaded."""
@@ -238,8 +239,8 @@ class CasuroTaskset(vf.Taskset[CasuroTask, CasuroConfig]):
             data = CasuroData(
                 id=episode.id,
                 name=episode.name,
-                # As pinned: the API takes the id or the public slug.
-                episode=pinned,
+                # Its id, whatever the pin named it by.
+                episode=episode.id,
                 # Pinned, or the current one, resolved here once: every run of this task is started at it.
                 version=episode.version,
                 goal=goal_text(episode),
