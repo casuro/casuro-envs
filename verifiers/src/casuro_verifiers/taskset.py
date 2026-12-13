@@ -2,7 +2,7 @@
 
 One rollout:
 
-1. `setup` (on the evaluator) starts a run of the pinned version and writes
+1. `setup` (on the evaluator) starts a run of the task's version and writes
    its link and goal to `casuro/run.md` in the agent's working directory.
    The API key stays on the evaluator.
 2. The agent opens the link in a browser and works the episode until it
@@ -23,7 +23,7 @@ import verifiers.v1 as vf
 from pydantic import Field
 
 from casuro_verifiers import runs
-from casuro_verifiers.api import OPEN_STATES, CasuroApi, Episode, Settings, list_episodes
+from casuro_verifiers.api import OPEN_STATES, CasuroApi, Episode, Settings, find_episode, list_episodes
 
 #: Where the run's link and goal are written, relative to the agent's working directory.
 RUN_FILE = "casuro/run.md"
@@ -41,9 +41,10 @@ Hand in before you stop. Then reply with one line saying what you did."""
 
 class CasuroData(vf.TaskData):
     episode: str
-    """The episode's id on Casuro."""
+    """The episode as pinned: its id or its public slug on Casuro, sent to the API as it is."""
     version: str
-    """The episode version this task runs, and the only one it will run."""
+    """The episode version this task runs, and the only one it will run: pinned, or the current
+    one when the taskset was loaded."""
     goal: str = ""
     minutes: int = 0
     criteria: list[dict[str, Any]] = Field(default_factory=list)
@@ -204,17 +205,19 @@ class CasuroTask(vf.Task[CasuroData, CasuroState, CasuroTaskConfig]):
 
 class CasuroConfig(vf.TasksetConfig):
     episodes: list[str] = Field(default_factory=list)
-    """The episodes to load, each `<episode id>@<version>`. A task runs only its pinned version."""
+    """The episodes to load, each `<episode id or slug>[@<version>]`. Without a version, the
+    current one when the taskset is loaded. A task runs only that one version."""
     task: CasuroTaskConfig = CasuroTaskConfig()
 
 
-def parse_pins(pins: list[str]) -> list[tuple[str, str]]:
-    found = []
+def parse_pins(pins: list[str]) -> list[tuple[str, str | None]]:
+    """`episode[@version]` into pairs. An episode is its id or its public slug; no version: the current one."""
+    found: list[tuple[str, str | None]] = []
     for item in pins:
         episode, sep, version = item.strip().partition("@")
-        if not sep or not episode or not version:
-            raise ValueError(f"episodes: {item!r} must be <episode id>@<version>")
-        found.append((episode, version))
+        if not episode or (sep and not version):
+            raise ValueError(f"episodes: {item!r} must be <episode id or slug>, optionally @<version>")
+        found.append((episode, version or None))
     return found
 
 
@@ -222,21 +225,23 @@ class CasuroTaskset(vf.Taskset[CasuroTask, CasuroConfig]):
     def load(self) -> list[CasuroTask]:
         pins = parse_pins(self.config.episodes)
         if not pins:
-            raise ValueError("Pin at least one episode: --taskset.episodes <episode id>@<version>")
-        launched = {e.id: e for e in list_episodes(Settings.from_env())}
+            raise ValueError("Pin at least one episode: --taskset.episodes <episode id or slug>[@<version>]")
+        listed = list_episodes(Settings.from_env())
         tasks = []
-        for episode_id, version in pins:
-            episode = launched.get(episode_id)
+        for pinned, version in pins:
+            episode = find_episode(listed, pinned)
             if episode is None:
-                raise ValueError(f"Episode {episode_id} is not launched for this key's organization")
-            if episode.version != version:
+                raise ValueError(f"Episode {pinned} is not launched for, or licensed to, this key's organization")
+            if version is not None and episode.version != version:
                 # Scores of two versions are never mixed: pin the new one to run it.
-                raise ValueError(f"Episode {episode_id} is launched at version {episode.version}, not the pinned {version}")
+                raise ValueError(f"Episode {pinned} runs at version {episode.version}, not the pinned {version}")
             data = CasuroData(
                 id=episode.id,
                 name=episode.name,
-                episode=episode.id,
-                version=version,
+                # As pinned: the API takes the id or the public slug.
+                episode=pinned,
+                # Pinned, or the current one, resolved here once: every run of this task is started at it.
+                version=episode.version,
                 goal=goal_text(episode),
                 minutes=episode.minutes,
                 criteria=[{"id": c.get("id"), "title": c.get("title"), "weight": c.get("weight")} for c in episode.criteria],

@@ -18,10 +18,16 @@ import httpx
 
 API_PREFIX = "/api/env/v1"
 #: Where Casuro serves the environment API. CASURO_API_URL overrides it.
-DEFAULT_API_URL = "https://app.casuro.ai"
+DEFAULT_API_URL = "https://app.casuro.ai" + API_PREFIX
 
 #: Run states, as GET /runs/{id} names them.
 OPEN_STATES = ("issued", "running")
+
+
+def api_address(url: str | None) -> str:
+    """The API's full address: `url` (an origin or the full address), or the default when empty."""
+    root = (url or "").strip().rstrip("/") or DEFAULT_API_URL
+    return root.removesuffix(API_PREFIX) + API_PREFIX
 
 
 class CasuroApiError(Exception):
@@ -43,6 +49,17 @@ class Episode:
     facts: list[str]
     criteria: list[dict[str, Any]]
     evaluators: list[dict[str, Any]]
+    #: The episode's public slug, once the API lists it.
+    slug: str | None = None
+
+    def is_named(self, episode: str) -> bool:
+        """Whether `episode` names this episode: its id, or its public slug."""
+        return episode in (self.id, self.slug)
+
+
+def find_episode(episodes: list[Episode], episode: str) -> Episode | None:
+    """The listed episode `episode` names, by id or by public slug."""
+    return next((e for e in episodes if e.is_named(episode)), None)
 
 
 @dataclass(frozen=True)
@@ -54,7 +71,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        api_url = os.environ.get("CASURO_API_URL", "").strip().rstrip("/") or DEFAULT_API_URL
+        api_url = api_address(os.environ.get("CASURO_API_URL"))
         api_key = os.environ.get("CASURO_API_KEY", "").strip()
         if not api_key:
             raise ValueError("The Casuro API key is not set (CASURO_API_KEY)")
@@ -66,7 +83,7 @@ class Settings:
 
 def _client_options(settings: Settings, timeout_s: float) -> dict[str, Any]:
     return {
-        "base_url": settings.api_url.rstrip("/").removesuffix(API_PREFIX) + API_PREFIX,
+        "base_url": api_address(settings.api_url),
         "headers": {"Authorization": f"Bearer {settings.api_key}"},
         "timeout": timeout_s,
     }
@@ -97,6 +114,7 @@ def parse_episodes(listed: list[dict[str, Any]]) -> list[Episode]:
                 facts=list(goal.get("facts") or []),
                 criteria=list(row.get("criteria") or []),
                 evaluators=list(row.get("evaluators") or []),
+                slug=row.get("slug") or None,
             )
         )
     return found
@@ -140,6 +158,8 @@ class CasuroApi:
         label: str,
         evaluators: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Starts a run of `episode` (its id or public slug, sent as given) at `version`: the API
+        refuses rather than start a run of another build."""
         body: dict[str, Any] = {"episode": episode, "version": version, "label": label}
         if evaluators is not None:
             body["evaluators"] = evaluators

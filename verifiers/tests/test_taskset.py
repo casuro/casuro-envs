@@ -17,7 +17,7 @@ from casuro_verifiers.taskset import (
     CasuroTaskConfig,
     CasuroTaskset,
 )
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro
 
 FAST = {"poll_s": 0.01, "handin_grace_s": 0.2, "score_timeout_s": 2.0}
 
@@ -35,12 +35,12 @@ class FakeRuntime:
         return self.files[path]
 
 
-def taskset(**task: Any) -> CasuroTaskset:
-    return CasuroTaskset(CasuroConfig(episodes=[f"{EPISODE}@{VERSION}"], task=CasuroTaskConfig(**{**FAST, **task})))
+def taskset(pin: str = f"{EPISODE}@{VERSION}", **task: Any) -> CasuroTaskset:
+    return CasuroTaskset(CasuroConfig(episodes=[pin], task=CasuroTaskConfig(**{**FAST, **task})))
 
 
-def one_task(**task: Any) -> CasuroTask:
-    [loaded] = list(taskset(**task))
+def one_task(pin: str = f"{EPISODE}@{VERSION}", **task: Any) -> CasuroTask:
+    [loaded] = list(taskset(pin, **task))
     return loaded
 
 
@@ -68,19 +68,43 @@ def test_load_makes_one_task_per_pinned_episode(fake: FakeCasuro) -> None:
 
 def test_load_refuses_another_version(fake: FakeCasuro) -> None:
     fake.launched_version = "hash-2"
-    with pytest.raises(ValueError, match="launched at version hash-2, not the pinned hash-1"):
+    with pytest.raises(ValueError, match="runs at version hash-2, not the pinned hash-1"):
         list(taskset())
 
 
-def test_load_refuses_an_episode_not_launched(fake: FakeCasuro) -> None:
-    with pytest.raises(ValueError, match="not launched"):
-        list(CasuroTaskset(CasuroConfig(episodes=[f"ep_other@{VERSION}"])))
+@pytest.mark.parametrize("pin", [f"ep_other@{VERSION}", "unknown-slug"])
+def test_load_refuses_an_episode_neither_listed_by_id_nor_by_slug(fake: FakeCasuro, pin: str) -> None:
+    with pytest.raises(ValueError, match="not launched for, or licensed to, this key's organization"):
+        list(taskset(pin))
 
 
-@pytest.mark.parametrize("pins", [[], ["ep_refunds"], ["@hash-1"], ["ep_refunds@"]])
-def test_load_needs_every_episode_pinned(fake: FakeCasuro, pins: list[str]) -> None:
+@pytest.mark.parametrize("pins", [[], ["@hash-1"], ["ep_refunds@"]])
+def test_load_needs_at_least_one_well_formed_pin(fake: FakeCasuro, pins: list[str]) -> None:
     with pytest.raises(ValueError):
         list(CasuroTaskset(CasuroConfig(episodes=pins)))
+
+
+def test_an_episode_pinned_without_a_version_runs_at_the_current_one(fake: FakeCasuro) -> None:
+    task = one_task(EPISODE)
+    assert (task.data.episode, task.data.version) == (EPISODE, VERSION)
+    # Resolved once, at load: a version launched later is refused, not mixed in.
+    fake.launched_version = "hash-2"
+    trace = new_trace(task)
+    with pytest.raises(CasuroApiError, match="launched version is hash-2, not hash-1"):
+        asyncio.run(task.setup(trace, FakeRuntime()))
+    assert fake.calls[-1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": f"verifiers {trace.id[:12]}"})
+    # A new load takes the new version.
+    assert one_task(EPISODE).data.version == "hash-2"
+
+
+@pytest.mark.parametrize("pin", [SLUG, f"{SLUG}@{VERSION}"])
+def test_an_episode_can_be_pinned_by_its_public_slug_which_goes_to_the_api_as_it_is(fake: FakeCasuro, pin: str) -> None:
+    task = one_task(pin)
+    assert (task.data.id, task.data.episode, task.data.version, task.data.name) == (EPISODE, SLUG, VERSION, "Refund day")
+    trace = new_trace(task)
+    asyncio.run(task.setup(trace, FakeRuntime()))
+    assert fake.calls[-1] == ("POST", "/runs", {"episode": SLUG, "version": VERSION, "label": f"verifiers {trace.id[:12]}"})
+    assert trace.info["casuro"]["episode"] == SLUG
 
 
 # -- setup --------------------------------------------------------------------

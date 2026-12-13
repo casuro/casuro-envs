@@ -19,6 +19,8 @@ from typing import Any
 
 KEY = "csr_test_secret_key_0123456789"
 EPISODE = "ep_refunds"
+#: The episode's public slug, which the API lists and takes in place of its id.
+SLUG = "refund-day"
 VERSION = "hash-1"
 OPEN_RUNS = 5
 
@@ -103,6 +105,7 @@ class FakeCasuro:
                 "episodes": [
                     {
                         "id": EPISODE,
+                        "slug": SLUG,
                         "name": "Refund day",
                         "version": self.launched_version,
                         "minutes": 20,
@@ -116,9 +119,9 @@ class FakeCasuro:
                 ]
             }
         if method == "POST" and path == "/runs":
-            if body.get("episode") != EPISODE:
+            if body.get("episode") not in (EPISODE, SLUG):
                 return 400, {"error": "No launched episode with that id"}
-            if body.get("version") != self.launched_version:
+            if "version" in body and body["version"] != self.launched_version:
                 return 400, {"error": f"The launched version is {self.launched_version}, not {body.get('version')}"}
             if len(self.open_runs()) >= OPEN_RUNS:
                 return 400, {"error": f"This key has {OPEN_RUNS} runs open: finish or abandon one first"}

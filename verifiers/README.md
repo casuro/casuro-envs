@@ -2,7 +2,7 @@
 
 A [verifiers](https://github.com/PrimeIntellect-ai/verifiers) environment
 for Casuro episodes, built against `verifiers` 0.5.1 (the v1 API,
-`import verifiers.v1 as vf`). One task per episode, at a version you pin.
+`import verifiers.v1 as vf`). One task per episode, each at one version.
 
 One rollout:
 
@@ -31,38 +31,62 @@ quotes from the run as evidence.
 
 ## Install
 
-Python 3.11 to 3.14 and [uv](https://docs.astral.sh/uv/). From this folder:
+Python 3.11 to 3.14. Install it straight from git into the environment you
+run verifiers from (it brings `verifiers` 0.5.1):
 
 ```bash
-uv sync
-export CASURO_API_KEY=...     # Settings > API keys in Casuro
+pip install "git+https://github.com/casuro/casuro-envs#subdirectory=verifiers"
+# or: uv pip install "git+https://github.com/casuro/casuro-envs#subdirectory=verifiers"
 ```
+
+To work on the adapter itself, clone the repository and run `uv sync` in
+this folder, then prefix the commands below with `uv run`.
+
+You need, in the shell that runs `vf-run`:
+
+- **Casuro's key**: `export CASURO_API_KEY=...` (Settings > API keys in
+  Casuro). It stays in that process; the agent never sees it.
+- **The model's key.** `vf-run` calls the model through Prime Inference by
+  default, with `PRIME_API_KEY` (or the Prime CLI's login). For any other
+  OpenAI-compatible endpoint, name it and the variable holding its key:
+  `--client.base_url https://api.openai.com/v1 --client.api_key_var OPENAI_API_KEY`.
+- **Docker**, running: the default agent works in a local Docker container
+  (see below).
 
 The environment talks to Casuro's environment API at
 `https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
-address: an origin, or the full `/api/env/v1` address.
+address: the full address, or an origin (`/api/env/v1` is added).
 
-Find an episode's id and current version:
+Find your episodes, their ids and their current versions:
 
 ```bash
 curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
 
-Run the commands below with `uv run`, or activate `.venv` first.
-
 ## Run
 
 ```bash
 vf-run casuro-verifiers -m <model> -n 1 -r 1 -c 5 \
-  --env.taskset.episodes '["<episode id>@<version>"]'
+  --env.taskset.episodes '["<episode id or slug>"]'
 ```
 
-- **Pinned versions.** Each episode is `<id>@<version>`. When the episode's
-  owner launches a new version, loading refuses until you pin it, so scores
-  of two versions are never mixed.
+It prints `1/1 episodes ok, mean reward 0.800: outputs/<run>` and writes
+every rollout to `outputs/<run>/traces.jsonl` (`-o` changes `outputs`).
+The run folder is `<env>--<model>--<harness>--<short id>`.
+
+- **One version per task.** Each episode is `<id or slug>`, or
+  `<id or slug>@<version>` to pin one. Without a version, the task takes the
+  episode's current version (the launched build, or the one your licence
+  pins) when it is loaded, and every rollout runs at that one; each trace
+  names it. With one, loading refuses an episode that has moved on. Either
+  way, when the episode's owner launches a new version during a run, its
+  next rollouts are refused rather than mixed in: load again to take it.
+- **Slugs.** An episode's public slug is the last part of its address on
+  Casuro's Hub. It is sent to Casuro as it is, and works once Casuro's
+  environment API lists and accepts slugs.
 - **Five runs at once.** A Casuro key may hold 5 runs open. `vf-run` runs
-  128 rollouts at once by default, so pass `-c 5` (or fewer). A sixth run is
-  refused with "This key has 5 runs open".
+  up to 128 rollouts at once by default (`-c`, `--max-concurrent`), so pass
+  `-c 5` or fewer. A sixth run is refused with "This key has 5 runs open".
 - **The agent.** The defaults are the `browser-use` harness on local Docker,
   in Microsoft's Playwright image (it carries Chromium), pinned by digest.
   Override them with `--env.agent.harness.id` and `--env.agent.runtime.*`.
@@ -99,7 +123,7 @@ verifiers' own validator, without an agent:
 
 ```bash
 vf-validate casuro-verifiers --runtime.type subprocess \
-  --taskset.episodes '["<episode id>@<version>"]'
+  --taskset.episodes '["<episode id or slug>"]'
 ```
 
 Pass `--runtime.type subprocess`, because the validator's default runtime
@@ -118,7 +142,7 @@ read, waits while you play the episode in your browser and hand in, then
 prints the reward and every metric.
 
 ```bash
-python scripts/live_run.py --episode <episode id>@<version>
+python scripts/live_run.py --episode <episode id or slug>[@<version>]
 ```
 
 `--checks-only` skips the judge. The run is charged to your organization
@@ -150,7 +174,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-The 38 tests run against a fake of Casuro's API served on this machine and
+The 41 tests run against a fake of Casuro's API served on this machine and
 make no other network calls. They include `vf-validate`, `vf-run` with a
 crashing agent, and `scripts/live_run.py`, each run as you would run it.
 The `browser-use` harness inside the Playwright image has not been run in

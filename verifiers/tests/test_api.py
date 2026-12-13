@@ -5,12 +5,12 @@ import asyncio
 import pytest
 
 from casuro_verifiers.api import CasuroApi, CasuroApiError, Settings, list_episodes
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro, FakeServer
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro, FakeServer
 
 
 def test_settings_come_from_the_environment_and_hide_the_key(served: FakeServer) -> None:
     settings = Settings.from_env()
-    assert settings.api_url == served.url
+    assert settings.api_url == served.url + "/api/env/v1"
     assert KEY not in repr(settings)
 
 
@@ -22,7 +22,7 @@ def test_settings_refuse_a_missing_key(served: FakeServer, monkeypatch: pytest.M
 
 def test_the_api_address_defaults_to_casuro(served: FakeServer, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CASURO_API_URL")
-    assert Settings.from_env().api_url == "https://app.casuro.ai"
+    assert Settings.from_env().api_url == "https://app.casuro.ai/api/env/v1"
 
 
 def test_the_full_api_address_works_too(served: FakeServer, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -33,7 +33,7 @@ def test_the_full_api_address_works_too(served: FakeServer, monkeypatch: pytest.
 
 def test_episodes_carry_the_goal_and_the_version(served: FakeServer) -> None:
     [episode] = list_episodes(Settings.from_env())
-    assert (episode.id, episode.version, episode.minutes) == (EPISODE, VERSION, 20)
+    assert (episode.id, episode.slug, episode.version, episode.minutes) == (EPISODE, SLUG, VERSION, 20)
     assert episode.headline == "Clear the refund queue"
     assert [c["id"] for c in episode.criteria] == ["tone", "accuracy"]
 
