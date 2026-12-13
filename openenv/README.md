@@ -15,33 +15,55 @@ One episode is one step:
 
 ## Run the server
 
-Python 3.10 or newer and [uv](https://docs.astral.sh/uv/). Work from this
-folder: Python started one level up would import this folder instead of the
-`openenv` library.
+Python 3.10 or newer. Install it straight from git into any environment:
+
+```bash
+pip install "git+https://github.com/casuro/casuro-envs#subdirectory=openenv"
+# or: uv pip install "git+https://github.com/casuro/casuro-envs#subdirectory=openenv"
+export CASURO_API_KEY=...            # Settings > API keys in Casuro
+export CASURO_EPISODES=<episode id or slug>
+casuro-openenv-server --port 8000
+```
+
+That installs the package `casuro_episodes` (the client and the server)
+and the command `casuro-openenv-server` (`--host`, default `127.0.0.1`;
+`--port`, default 8000).
+
+To work on the adapter itself, clone the repository and use
+[uv](https://docs.astral.sh/uv/) from this folder (Python started one level
+up would import this folder instead of the `openenv` library):
 
 ```bash
 uv sync
-export CASURO_API_KEY=...            # Settings > API keys in Casuro
-export CASURO_EPISODES=<episode id>@<version>
 uv run uvicorn server.app:app --host 127.0.0.1 --port 8000
 ```
 
-`pip install -e .` works too. The server talks to Casuro's environment API
-at `https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
+The server talks to Casuro's environment API at
+`https://app.casuro.ai/api/env/v1`. Set `CASURO_API_URL` to use another
 address. It binds to this machine only, because it holds your key: put your
 trainer on the same machine, or put the server behind your own access
 control.
 
-Find an episode's id and current version with:
+Find your episodes, their ids and their current versions with:
 
 ```bash
 curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
 
-The server runs a run only at the version you pin. When the episode's
-owner launches a new version, `reset` is refused until you pin the new one,
-so scores from two versions are never mixed. Pin several episodes with a
-comma: `CASURO_EPISODES=ep_a@v1,ep_b@v7`, then `reset(episode="ep_a")`.
+An episode is named by its id or by its public slug (the last part of its
+address on Casuro's Hub); either is sent to Casuro as it is. Slugs work
+once Casuro's environment API lists and accepts them (`GET /episodes`
+must list each episode's `slug`).
+
+Pin a version with `@`: `CASURO_EPISODES=<episode>@<version>`. Without
+one, the server runs the episode at its current version: the launched
+build, or the one your licence pins. It looks that version up at the
+episode's first run and keeps it for as long as it runs. Either way, every
+run is started at that one version, so scores from two versions are never
+mixed: when the episode's owner launches a new version, `reset` is refused
+until you pin the new one, or restart the server if you pinned none. Pin
+several episodes with a comma: `CASURO_EPISODES=ep_a@v1,refund-day`, then
+`reset(episode="ep_a")`.
 
 Do not put the server on a public Hugging Face Space: the Space would hold
 your key. `server/Dockerfile` describes a container
@@ -121,13 +143,14 @@ at once, so the server allows 5 sessions (`CASURO_MAX_SESSIONS`).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CASURO_API_URL` | `https://app.casuro.ai` | The environment API's address: an origin, or the full `/api/env/v1` address |
+| `CASURO_API_URL` | `https://app.casuro.ai/api/env/v1` | The environment API's address: the full address, or an origin (`/api/env/v1` is added) |
 | `CASURO_API_KEY` | none | Your organization's API key |
-| `CASURO_EPISODES` | none | `<id>@<version>`, comma separated |
+| `CASURO_EPISODES` | none | `<episode id or slug>[@<version>]`, comma separated |
 | `CASURO_RUN_LABEL` | `OpenEnv` | Each run's name on Casuro |
 | `CASURO_STEP_WAIT_S` | 45 | Longest wait of one `step` |
 | `CASURO_SCORE_TIMEOUT_S` | 900 | Longest wait for a score in all |
 | `CASURO_HANDIN_GRACE_S` | 10 | Time `finish` gives a running episode to record its hand-in |
+| `CASURO_POLL_S` | 2 | Time between two looks at a run's state or score |
 | `CASURO_MAX_SESSIONS` | 5 | Sessions (runs) open at once |
 
 ## What is not supported
@@ -153,7 +176,7 @@ uv run pytest
 uv run ruff check .
 ```
 
-The 16 tests run against a fake of Casuro's API and make no network calls.
+The 21 tests run against a fake of Casuro's API and make no network calls.
 They include a full run over OpenEnv's real server and WebSocket,
 in-process.
 

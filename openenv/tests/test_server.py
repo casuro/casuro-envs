@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import server.episode_environment as episode_environment
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,6 +57,15 @@ def test_a_run_over_the_websocket_from_reset_to_score(client, fake):
         ws.send_json({"type": "state"})
         state = ws.receive_json()["data"]
         assert state["phase"] == "done" and state["run_id"] == observation["run_id"]
+
+
+def test_a_slug_pinned_without_a_version_runs_at_the_current_version(client, fake, monkeypatch):
+    monkeypatch.setenv("CASURO_EPISODES", SLUG)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "reset", "data": {}})
+        observation = ws.receive_json()["data"]["observation"]
+        assert (observation["episode"], observation["version"]) == (SLUG, VERSION)
+    assert ("POST", "/runs", {"episode": SLUG, "version": VERSION, "label": "OpenEnv"}) in fake.calls
 
 
 def test_a_dropped_session_abandons_its_run(client, fake):

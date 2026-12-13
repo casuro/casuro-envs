@@ -17,8 +17,14 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0.0", "ruff==0.17.7"]
 
+[project.urls]
+Homepage = "https://casuro.ai"
+Source = "https://github.com/casuro/casuro-envs/tree/main/openenv"
+
 [project.scripts]
+# `server` is the name OpenEnv's validator looks for; `casuro-openenv-server` is the one to type.
 server = "casuro_episodes.server.app:main"
+casuro-openenv-server = "casuro_episodes.server.app:main"
 
 [tool.setuptools]
 include-package-data = true

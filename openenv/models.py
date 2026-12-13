@@ -31,7 +31,7 @@ class EpisodeObservation(Observation):
     run_id: str = Field(default="", description="The run on Casuro")
     url: str = Field(default="", description="The link the agent opens in its own browser")
     goal: str = Field(default="", description="What the episode asks of the agent, as its first screen says it")
-    episode: str = Field(default="", description="The episode's id")
+    episode: str = Field(default="", description="The episode as pinned: its id or its public slug")
     episode_name: str = Field(default="", description="The episode's name")
     version: str = Field(default="", description="The episode's version (the hash of its build)")
     minutes: int = Field(default=0, description="How long the agent has once it opens the link")
@@ -44,6 +44,6 @@ class EpisodeObservation(Observation):
 
 class EpisodeState(State):
     run_id: str | None = Field(default=None, description="The open run, if any")
-    episode: str | None = Field(default=None, description="Its episode's id")
+    episode: str | None = Field(default=None, description="Its episode as pinned: its id or its public slug")
     version: str | None = Field(default=None, description="Its episode's version")
     phase: str = Field(default="idle", description="idle, open, scoring or done")
