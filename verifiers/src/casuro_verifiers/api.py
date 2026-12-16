@@ -49,7 +49,8 @@ class Episode:
     facts: list[str]
     criteria: list[dict[str, Any]]
     evaluators: list[dict[str, Any]]
-    #: The episode's public slug, once the API lists it.
+    #: The episode's public slug, if the API lists one. Casuro's API does not list slugs yet
+    #: (GET /episodes, envApi.ts), so today an episode is named by its id.
     slug: str | None = None
 
     def is_named(self, episode: str) -> bool:
@@ -89,14 +90,25 @@ def _client_options(settings: Settings, timeout_s: float) -> dict[str, Any]:
     }
 
 
+#: Said after a 401: which setting holds the key Casuro refused, and where a key is made.
+KEY_HINT = "check CASURO_API_KEY: a key is made in Casuro under Settings > API keys"
+#: Said when the address answered, but not as Casuro's environment API does.
+URL_HINT = "this address is not Casuro's environment API: check CASURO_API_URL"
+
+
 def _answer(response: httpx.Response) -> dict[str, Any]:
     try:
         data = response.json()
     except ValueError:
         data = None
     if response.status_code >= 400 or not isinstance(data, dict):
-        message = data.get("error") if isinstance(data, dict) else None
-        raise CasuroApiError(response.status_code, str(message or response.reason_phrase))
+        if not isinstance(data, dict):
+            # Every answer of the API is a JSON object; anything else came from another server.
+            raise CasuroApiError(response.status_code, f"{response.reason_phrase or 'no JSON answer'} ({URL_HINT})")
+        message = str(data.get("error") or response.reason_phrase)
+        if response.status_code == 401:
+            message = f"{message} ({KEY_HINT})"
+        raise CasuroApiError(response.status_code, message)
     return data
 
 
@@ -158,7 +170,7 @@ class CasuroApi:
         label: str,
         evaluators: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Starts a run of `episode` (its id or public slug, sent as given) at `version`: the API
+        """Starts a run of `episode` (its id: the API takes nothing else) at `version`: the API
         refuses rather than start a run of another build."""
         body: dict[str, Any] = {"episode": episode, "version": version, "label": label}
         if evaluators is not None:

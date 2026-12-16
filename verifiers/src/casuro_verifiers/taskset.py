@@ -67,6 +67,11 @@ class CasuroTaskConfig(vf.TaskConfig):
     score_timeout_s: float = 900.0
     """How long scoring waits for Casuro's score before it fails the rollout."""
     poll_s: float = 3.0
+    agent_grace_s: float = 300.0
+    """How long past the episode's minutes the agent may go on before verifiers stops it (finalize
+    and scoring still run). Neither verifiers nor the browser-use harness bounds an agent by itself,
+    and an agent still at work after its run has ended spends model tokens on nothing.
+    `--env.agent.timeout.rollout` overrides it."""
 
 
 def goal_text(episode: Episode) -> str:
@@ -79,9 +84,23 @@ def run_file(link: str, data: CasuroData) -> str:
     return (
         f"# {data.name}\n\n"
         f"Link: {link}\n\n"
+        # The run page's own instructions for an agent (apps/web/src/app/run/[token]/agent.md).
+        f"How the page works: {link.rstrip('/')}/agent.md\n\n"
         f"Time: {data.minutes} minutes, from when the link is first opened.\n\n"
         f"## Goal\n\n{data.goal}\n"
     )
+
+
+def not_listed(pinned: str, listed: list[Episode]) -> str:
+    """Why `pinned` names none of the key's episodes, and what does name one."""
+    if not listed:
+        return (
+            f"Episode {pinned} cannot be run with this key: its organization has no launched episode "
+            "and none licensed to it (GET /episodes lists none)"
+        )
+    names = ", ".join(f"{e.id} ({e.name})" for e in listed)
+    slugs = "" if any(e.slug for e in listed) else "; Casuro's API does not list public slugs yet, so name it by its id"
+    return f"Episode {pinned} is not launched for, or licensed to, this key's organization. It can run: {names}{slugs}"
 
 
 def criteria_scores(evaluators: list[dict[str, Any]]) -> dict[str, float]:
@@ -93,6 +112,12 @@ def criteria_scores(evaluators: list[dict[str, Any]]) -> dict[str, float]:
         for criterion, value in (evaluator.get("criteria") or {}).items():
             seen.setdefault(criterion, []).append(float(value))
     return {criterion: sum(values) / len(values) for criterion, values in seen.items()}
+
+
+def agent_timeout(minutes: int, grace_s: float) -> vf.TaskTimeout:
+    """The agent's time: the episode's minutes and a grace, counted from when the agent starts.
+    An episode whose minutes are not known leaves it unbounded."""
+    return vf.TaskTimeout(agent=minutes * 60 + grace_s) if minutes > 0 else vf.TaskTimeout()
 
 
 class ScoringFailed(RuntimeError):
@@ -133,6 +158,14 @@ class CasuroTask(vf.Task[CasuroData, CasuroState, CasuroTaskConfig]):
             while run["state"] == "running" and time.monotonic() < deadline:
                 await asyncio.sleep(self.config.poll_s)
                 run = await api.run(run_id)
+            if run["state"] == "issued":
+                # The API cannot tell these apart: the page refuses to open a run its
+                # organization cannot pay for, and the run stays issued.
+                runs.log.warning(
+                    "Casuro run %s was never opened: the agent did not open its link, or Casuro refused to open it "
+                    "(for example, the organization is out of credits). It scores 0.",
+                    run_id,
+                )
             if run["state"] in OPEN_STATES:
                 await api.abandon(run_id)
         runs.closed(run_id)
@@ -155,8 +188,10 @@ class CasuroTask(vf.Task[CasuroData, CasuroState, CasuroTaskConfig]):
                 state = scored.get("state")
                 evaluators = list(scored.get("evaluators") or [])
                 if state == "expired":
-                    # The link was never opened: nothing was done, and nothing is scored.
-                    info["ended"] = "never_opened"
+                    # Not scored. Almost always a link never opened; a run under way that a member
+                    # of the organization withdrew in Casuro is too, and says so.
+                    run = await api.run(run_id)
+                    info["ended"] = run.get("endedReason") or "never_opened"
                     break
                 if state == "finished" and evaluators and not scored.get("pending"):
                     run = await api.run(run_id)
@@ -206,18 +241,19 @@ class CasuroTask(vf.Task[CasuroData, CasuroState, CasuroTaskConfig]):
 
 class CasuroConfig(vf.TasksetConfig):
     episodes: list[str] = Field(default_factory=list)
-    """The episodes to load, each `<episode id or slug>[@<version>]`. Without a version, the
-    current one when the taskset is loaded. A task runs only that one version."""
+    """The episodes to load, each `<episode id>[@<version>]` (a public slug works too once Casuro's
+    API lists slugs). Without a version, the current one when the taskset is loaded. A task runs
+    only that one version."""
     task: CasuroTaskConfig = CasuroTaskConfig()
 
 
 def parse_pins(pins: list[str]) -> list[tuple[str, str | None]]:
-    """`episode[@version]` into pairs. An episode is its id or its public slug; no version: the current one."""
+    """`episode[@version]` into pairs. An episode is its id (or a slug the API lists); no version: the current one."""
     found: list[tuple[str, str | None]] = []
     for item in pins:
         episode, sep, version = item.strip().partition("@")
         if not episode or (sep and not version):
-            raise ValueError(f"episodes: {item!r} must be <episode id or slug>, optionally @<version>")
+            raise ValueError(f"episodes: {item!r} must be <episode id>, optionally @<version>")
         found.append((episode, version or None))
     return found
 
@@ -226,13 +262,15 @@ class CasuroTaskset(vf.Taskset[CasuroTask, CasuroConfig]):
     def load(self) -> list[CasuroTask]:
         pins = parse_pins(self.config.episodes)
         if not pins:
-            raise ValueError("Pin at least one episode: --taskset.episodes <episode id or slug>[@<version>]")
+            raise ValueError(
+                "Pin at least one episode: taskset.episodes, each <episode id>[@<version>] (vf-run: --env.taskset.episodes)"
+            )
         listed = list_episodes(Settings.from_env())
         tasks = []
         for pinned, version in pins:
             episode = find_episode(listed, pinned)
             if episode is None:
-                raise ValueError(f"Episode {pinned} is not launched for, or licensed to, this key's organization")
+                raise ValueError(not_listed(pinned, listed))
             if version is not None and episode.version != version:
                 # Scores of two versions are never mixed: pin the new one to run it.
                 raise ValueError(f"Episode {pinned} runs at version {episode.version}, not the pinned {version}")
@@ -247,6 +285,7 @@ class CasuroTaskset(vf.Taskset[CasuroTask, CasuroConfig]):
                 minutes=episode.minutes,
                 criteria=[{"id": c.get("id"), "title": c.get("title"), "weight": c.get("weight")} for c in episode.criteria],
                 prompt=PROMPT.format(run_file=RUN_FILE, minutes=episode.minutes),
+                timeout=agent_timeout(episode.minutes, self.config.task.agent_grace_s),
             )
             tasks.append(CasuroTask(data, self.config.task))
         return tasks

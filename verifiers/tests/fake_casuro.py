@@ -3,7 +3,9 @@
 A real HTTP server, so the package is tested through the same requests it
 makes in use, and so verifiers' own commands (vf-validate, vf-run) can be
 pointed at it from another process. Its answers follow the platform's
-shapes (apps/web/convex/simulations/envHttp.ts, envApi.ts, runScores.ts).
+shapes and words (apps/web/convex/simulations/envHttp.ts, envApi.ts,
+runScores.ts), not this package's assumptions: GET /episodes lists no slug,
+and POST /runs takes an episode's id and nothing else.
 
 Run it alone for a manual check: `python tests/fake_casuro.py` prints the
 address and key to export.
@@ -19,7 +21,7 @@ from typing import Any
 
 KEY = "csr_test_secret_key_0123456789"
 EPISODE = "ep_refunds"
-#: The episode's public slug, which the API lists and takes in place of its id.
+#: The episode's public slug, listed only when a test asks (`lists_slugs`): Casuro's API lists none yet.
 SLUG = "refund-day"
 VERSION = "hash-1"
 OPEN_RUNS = 5
@@ -30,6 +32,8 @@ class FakeRun:
     id: str
     label: str
     evaluators_asked: list[str] | None
+    #: The build the run took.
+    version: str
     state: str = "issued"  # issued, running, finished, expired
     ended_reason: str | None = None
     scores: list[dict[str, Any]] = field(default_factory=list)
@@ -40,6 +44,8 @@ class FakeCasuro:
         self.launched_version = VERSION
         #: The episode's public slug now: renaming the episode changes it.
         self.slug = SLUG
+        #: Whether GET /episodes lists the slug, as a later API might. Casuro's does not.
+        self.lists_slugs = False
         self.runs: dict[str, FakeRun] = {}
         self.calls: list[tuple[str, str, Any]] = []
         self.seen_keys: set[str] = set()
@@ -59,6 +65,11 @@ class FakeCasuro:
         run = self.runs[run_id]
         run.state = "finished"
         self._queue_scores(run)
+
+    def withdraw(self, run_id: str) -> None:
+        """A member of the organization withdraws a run under way in Casuro (entries.ts revoke)."""
+        run = self.runs[run_id]
+        run.state, run.ended_reason = "expired", "revoked"
 
     def open_runs(self) -> list[str]:
         return [r.id for r in self.runs.values() if r.state in ("issued", "running")]
@@ -107,7 +118,7 @@ class FakeCasuro:
                 "episodes": [
                     {
                         "id": EPISODE,
-                        "slug": self.slug,
+                        **({"slug": self.slug} if self.lists_slugs else {}),
                         "name": "Refund day",
                         "version": self.launched_version,
                         "minutes": 20,
@@ -121,14 +132,17 @@ class FakeCasuro:
                 ]
             }
         if method == "POST" and path == "/runs":
-            if body.get("episode") not in (EPISODE, self.slug):
+            if body.get("episode") != EPISODE:
                 return 400, {"error": "No launched episode with that id"}
             if "version" in body and body["version"] != self.launched_version:
-                return 400, {"error": f"The launched version is {self.launched_version}, not {body.get('version')}"}
+                return 400, {"error": f"This episode's launched version is {self.launched_version}, not {body.get('version')}"}
             if len(self.open_runs()) >= OPEN_RUNS:
-                return 400, {"error": f"This key has {OPEN_RUNS} runs open: finish or abandon one first"}
+                return 400, {"error": f"This key has {OPEN_RUNS} runs open. Finish or abandon one first."}
             run = FakeRun(
-                id=f"run_{len(self.runs) + 1}", label=body.get("label", "Agent"), evaluators_asked=body.get("evaluators")
+                id=f"run_{len(self.runs) + 1}",
+                label=body.get("label", "Agent"),
+                evaluators_asked=body.get("evaluators"),
+                version=self.launched_version,
             )
             self.runs[run.id] = run
             return 201, {"runId": run.id, "url": f"https://app.example/run/tok_{run.id}", "expiresAt": 1_900_000_000_000}
@@ -147,7 +161,7 @@ class FakeCasuro:
             return 200, {
                 "runId": run.id,
                 "episode": EPISODE,
-                "version": self.launched_version,
+                "version": run.version,
                 "label": run.label,
                 "state": run.state,
                 **({"endedReason": run.ended_reason} if run.ended_reason else {}),

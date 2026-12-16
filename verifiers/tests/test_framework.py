@@ -146,3 +146,19 @@ def test_a_missing_key_is_said_plainly(served: FakeServer, tmp_path: Path, comma
     )
     assert done.returncode != 0
     assert "CASURO_API_KEY" in done.stdout + done.stderr
+
+
+def test_a_wrong_key_is_said_plainly(served: FakeServer, tmp_path: Path) -> None:
+    """As Casuro answers a key it does not know: 401, and the setting to fix is named."""
+    env = {**framework_env(served), "CASURO_API_KEY": "csr_not_a_key"}
+    done = subprocess.run(
+        [BIN / "vf-run", "casuro-verifiers", "--env.taskset.episodes", PIN, "-o", tmp_path],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode != 0
+    log = done.stdout + done.stderr
+    assert "Casuro API 401" in log and "check CASURO_API_KEY" in log
+    assert "csr_not_a_key" not in log

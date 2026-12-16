@@ -1,7 +1,7 @@
 """One live run, end to end, through verifiers' own runner (`vf-run`).
 
     export CASURO_API_KEY=...            # or --key-file <file holding the key>
-    python scripts/live_run.py --episode <episode id or slug>[@<version>]
+    python scripts/live_run.py --episode <episode id>[@<version>]
 
 It runs `vf-run casuro-verifiers -n 1 -r 1` with a person in the agent's seat
 (the `casuro_person` harness in this folder) on the local `subprocess`
@@ -29,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--episode", required=True, help="<episode id or slug>[@<version>]")
+    parser.add_argument("--episode", required=True, help="<episode id>[@<version>]")
     parser.add_argument("--key-file", type=Path, help="read CASURO_API_KEY from this file")
     parser.add_argument("--checks-only", action="store_true", help="score with basic checks alone, no judge")
     parser.add_argument("--output-dir", type=Path, default=Path("outputs"))
