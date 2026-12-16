@@ -15,6 +15,10 @@ The task's `environment/docker-compose.yaml` has two services:
   Harbor's `computer-1` agent.
 - `casuro`, a small sidecar. It alone holds your API key.
 
+0. Before the sidecar reports healthy it lists the episodes once: if Casuro
+   refuses the key, or the pinned episode or version is not there, it stops
+   with the reason in its log, and Harbor fails the trial before the agent
+   starts, so nothing is spent on a run that could never be scored.
 1. The instruction tells the agent to open `http://casuro:8080/`. On the
    first visit the sidecar starts a run of the pinned episode version and
    redirects the browser to the run's page. A container starts at most one
@@ -51,7 +55,9 @@ pip install "git+https://github.com/casuro/casuro-envs#subdirectory=harbor"
 export CASURO_API_KEY=...     # your organization's key
 ```
 
-That installs `casuro-harbor-generate`, and `harbor` 0.28.0 with it. To
+That installs `casuro-harbor-generate`, and `harbor` 0.28.0 with it,
+with its `computer-1` extra (the SDKs `computer-1` drives Claude, OpenAI and
+Gemini models with). To
 work on the adapter itself, clone the repository and run `uv sync` in this
 folder, then prefix the commands below with `uv run`.
 
@@ -72,9 +78,11 @@ The folder is named after the episode's name (lower case, hyphens), not
 after its id: `First hour at the helpdesk` becomes
 `tasks/first-hour-at-the-helpdesk`.
 
-An episode is named by its id or by its public slug (the last part of its
-address on Casuro's Hub). The generator looks a slug up and writes the
-episode's id into the task, so renaming the episode does not break it.
+An episode is named by its id or, once Casuro's API lists slugs, by its
+public slug (the last part of its address on Casuro's Hub). The generator
+looks a slug up and writes the episode's id into the task, so renaming the
+episode does not break it. Against a Casuro that lists no slugs yet, name
+the episode by its id; the generator then prints the ids it can see.
 
 The task is pinned to the episode's current version: the launched build, or
 the one your licence pins. `--version <version>` makes the generator refuse
@@ -103,9 +111,14 @@ the agent's container never sees either.
 
 ```bash
 export ANTHROPIC_API_KEY=...   # the key of your model's provider
-harbor run -p tasks/<task folder> -a computer-1 -m <a computer-use model> --env docker --job-name casuro
+harbor run -p tasks/<task folder> -a computer-1 -m <a computer-use model> --env docker --job-name casuro \
+  --ak start_url=http://casuro:8080/ --ak max_turns=200
 cat jobs/casuro/*/verifier/reward.json
 ```
+
+`computer-1` has no turn limit of its own: without `max_turns` an agent that
+never hands in keeps calling its model until the task's time limit (the
+episode's minutes plus five).
 
 `computer-1` calls the model itself, with the key Harbor finds in your
 shell for the model's provider: `ANTHROPIC_API_KEY` for an `anthropic/...`
@@ -115,7 +128,8 @@ model, `OPENAI_API_KEY` for an OpenAI one (Harbor's own rules; `harbor run
 passes `CASURO_API_KEY` to the sidecar alone.
 
 `--ak start_url=http://casuro:8080/` makes `computer-1` start on the page
-instead of finding the address in the instruction.
+instead of finding the address in the instruction; `--ak max_turns=<n>`
+caps its model calls.
 
 Each trial's results land under `jobs/<job name>/<trial>/` (Harbor's
 default `-o jobs`; the trial folder is the task's name and a short id):
@@ -155,8 +169,11 @@ and its quotes from the run as evidence.
 
 - An agent that never opens the page, or a link never opened, scores
   `{"reward": 0.0}`.
-- If every scorer fails, or the score does not come within the time limit,
-  nothing is written and the trial ends in an error, not a 0.
+- If every scorer fails, the score does not come within the time limit, or
+  Casuro refused to start the run (for instance the key's 5 open runs),
+  nothing is written and the trial ends in an error, not a 0. A moment in
+  which Casuro does not answer (a timeout, a 502) is asked again until the
+  score's time limit.
 
 ## Settings of the sidecar
 
@@ -214,7 +231,7 @@ uv run python scripts/fake_trial.py      # three Harbor trials on local Docker a
 uv run harbor lint tasks/<task folder>
 ```
 
-The 50 tests pass. `scripts/fake_trial.py` passes on Docker Desktop for
+The 62 tests pass. `scripts/fake_trial.py` passes on Docker Desktop for
 macOS: all three trials give the expected reward, the sidecar's copy
 matches, and no run is left open. The desktop image (`--browser desktop`,
 the default) and `computer-1` have not been run yet, because that needs a

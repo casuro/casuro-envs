@@ -53,10 +53,11 @@ def _load_api_client() -> ModuleType:
 
 
 if TYPE_CHECKING:
-    from casuro_api import CasuroApi, CasuroApiError, Episode, find_episode
+    from casuro_api import CasuroApi, CasuroApiError, Episode, api_address, find_episode
 else:
     _client = _load_api_client()
     CasuroApi = _client.CasuroApi
+    api_address = _client.api_address
     CasuroApiError = _client.CasuroApiError
     Episode = _client.Episode
     find_episode = _client.find_episode
@@ -197,7 +198,11 @@ def main(argv: list[str] | None = None, transport: Any = None) -> int:
     try:
         listed = api.episodes()
     except CasuroApiError as error:
-        print(f"Could not list episodes: {error}", file=sys.stderr)
+        address = api_address(os.environ.get("CASURO_API_URL", ""))
+        if error.status == 401:
+            print(f"Casuro refused CASURO_API_KEY at {address}: {error.message}", file=sys.stderr)
+        else:
+            print(f"Could not list episodes at {address}: {error}", file=sys.stderr)
         return 1
     finally:
         api.close()
@@ -213,6 +218,11 @@ def main(argv: list[str] | None = None, transport: Any = None) -> int:
         episode = find_episode(listed, pinned)
         if episode is None:
             print(f"Episode {pinned} is not launched for, or licensed to, this key's organization", file=sys.stderr)
+            if listed and not any(e.slug for e in listed):
+                # Casuro's API lists slugs only from the release that takes them.
+                print("This Casuro lists no public slugs yet: name the episode by its id. Listed:", file=sys.stderr)
+                for e in listed:
+                    print(f"  {e.id}  {e.name}", file=sys.stderr)
             return 1
         if args.version and episode.version != args.version:
             print(f"Episode {pinned} runs at version {episode.version}, not {args.version}", file=sys.stderr)

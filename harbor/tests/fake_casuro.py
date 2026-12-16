@@ -48,6 +48,10 @@ class FakeCasuro:
         #: Set: the scorers never answer.
         self.never_scores = False
         self.open_limit = 5
+        #: Unset: the API as production serves it before slugs (no `slug` listed, ids only).
+        self.slugs = True
+        #: The next calls on a run that answer 502, as a host between the API and its caller may.
+        self.flaky_run_calls = 0
         self._lock = threading.Lock()
 
     # -- what a player and the scorers do to a run ----------------------------
@@ -117,7 +121,7 @@ class FakeCasuro:
                 "episodes": [
                     {
                         "id": EPISODE,
-                        "slug": SLUG,
+                        **({"slug": SLUG} if self.slugs else {}),
                         "name": "First hour at the helpdesk",
                         "version": self.launched_version,
                         "minutes": 20,
@@ -134,7 +138,7 @@ class FakeCasuro:
                 ]
             }
         if method == "POST" and path == "/runs":
-            if body.get("episode") not in (EPISODE, SLUG):
+            if body.get("episode") not in ((EPISODE, SLUG) if self.slugs else (EPISODE,)):
                 return 400, {"error": "No launched episode with that id"}
             if body.get("version") is not None and body["version"] != self.launched_version:
                 return 400, {"error": f"This episode's launched version is {self.launched_version}, not {body['version']}"}
@@ -148,6 +152,9 @@ class FakeCasuro:
         if run is None:
             return 404, {"error": "No run with that id"}
         rest = parts[3] if len(parts) > 3 else ""
+        if self.flaky_run_calls > 0:
+            self.flaky_run_calls -= 1
+            return 502, {"error": "The environment API could not be reached"}
         if method == "GET" and rest == "":
             return 200, {
                 "runId": run.id,

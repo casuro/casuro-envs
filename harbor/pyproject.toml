@@ -9,7 +9,9 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "harbor==0.28.0",
+    # computer-1's native Claude, OpenAI and Gemini providers need the extra's SDKs;
+    # without it `-m anthropic/...` fails with an ImportError when the trial starts.
+    "harbor[computer-1]==0.28.0",
     "httpx==0.29.0",
     "pyyaml==6.0.4",
 ]

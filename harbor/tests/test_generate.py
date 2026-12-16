@@ -205,3 +205,36 @@ def test_an_episode_named_by_its_public_slug_is_pinned_by_its_id(tmp_path: Path,
     compose = yaml.safe_load((folder / "environment" / "docker-compose.yaml").read_text())
     assert compose["services"]["casuro"]["environment"]["CASURO_EPISODE"] == EPISODE
     assert generate.main(["--episode", "unknown-slug", "--out", str(out)], transport=FakeCasuro().transport()) == 1
+
+
+def test_a_refused_key_is_named_with_the_address(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("CASURO_API_URL", "https://casuro.example")
+    monkeypatch.setenv("CASURO_API_KEY", "csr_wrong")
+    assert generate.main(["--episode", EPISODE], transport=FakeCasuro().transport()) == 1
+    err = capsys.readouterr().err
+    assert "Casuro refused CASURO_API_KEY at https://casuro.example/api/env/v1" in err
+    assert "csr_wrong" not in err
+
+
+def test_a_slug_against_an_api_without_slugs_says_to_use_the_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Production lists no slugs until its slug release; the listed ids are printed instead.
+    monkeypatch.setenv("CASURO_API_URL", "https://casuro.example")
+    monkeypatch.setenv("CASURO_API_KEY", KEY)
+    fake = FakeCasuro()
+    fake.slugs = False
+    assert generate.main(["--episode", SLUG, "--out", str(tmp_path)], transport=fake.transport()) == 1
+    err = capsys.readouterr().err
+    assert "lists no public slugs yet: name the episode by its id" in err
+    assert f"{EPISODE}  First hour at the helpdesk" in err
+    assert generate.main(["--episode", EPISODE, "--out", str(tmp_path)], transport=fake.transport()) == 0
+
+
+def test_computer_1_can_drive_claude_once_installed() -> None:
+    # Harbor's native Claude provider needs the computer-1 extra; without it a trial
+    # with `-m anthropic/...` fails with an ImportError after the images are built.
+    from harbor.agents.computer_1.providers.base import load_provider, resolve_provider_name
+
+    for model in ("anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", "openai/gpt-5.4-mini"):
+        load_provider(resolve_provider_name(model))

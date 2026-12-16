@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from casuro_api import CasuroApi, CasuroApiError
 from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro, FakeClock
-from sidecar import Config, Refused, ScoringFailed, Sidecar
+from sidecar import Config, Refused, ScoringFailed, Sidecar, preflight
 
 
 def make(fake: FakeCasuro, tmp_path: Path, **config: object) -> tuple[Sidecar, FakeClock]:
@@ -64,12 +66,13 @@ def test_an_episode_not_launched_for_the_key_is_refused(tmp_path: Path) -> None:
         sidecar.ensure_run()
 
 
-def test_an_episode_pinned_by_its_public_slug_is_run_by_that_slug(tmp_path: Path) -> None:
+def test_an_episode_pinned_by_its_public_slug_is_run_by_its_id(tmp_path: Path) -> None:
+    # Production's API takes ids only until its slug release, so the run is started by the listed id.
     fake = FakeCasuro()
     sidecar, _ = make(fake, tmp_path, episode=SLUG)
     sidecar.ensure_run()
     [(_, _, body)] = [call for call in fake.calls if call[:2] == ("POST", "/runs")]
-    assert (body["episode"], body["version"]) == (SLUG, VERSION)
+    assert (body["episode"], body["version"]) == (EPISODE, VERSION)
     assert sidecar.describe()["episodeName"] == "First hour at the helpdesk"
 
 
@@ -264,3 +267,86 @@ def test_the_api_address_defaults_to_casuro(monkeypatch: pytest.MonkeyPatch) -> 
     config = Config.from_env()
     config.check()
     assert repr(CasuroApi(config.api_url, config.api_key)) == "CasuroApi(https://app.casuro.ai/api/env/v1/)"
+
+
+def test_a_run_casuro_refused_to_start_is_an_error_not_a_zero(tmp_path: Path) -> None:
+    # e.g. the key's 5 open runs: the agent was never given a run, so a 0 would be a lie.
+    fake = FakeCasuro()
+    fake.open_limit = 0
+    sidecar, _ = make(fake, tmp_path)
+    with pytest.raises(CasuroApiError):
+        sidecar.ensure_run()
+    sidecar.close()
+    with pytest.raises(ScoringFailed, match="refused to start the run: .*runs open"):
+        sidecar.wait(5)
+    assert set(written(tmp_path)) == {"error.json"}
+
+
+def test_a_start_refused_once_then_granted_is_scored(tmp_path: Path) -> None:
+    fake = FakeCasuro()
+    fake.open_limit = 0
+    sidecar, _ = make(fake, tmp_path)
+    with pytest.raises(CasuroApiError):
+        sidecar.ensure_run()
+    fake.open_limit = 5
+    run_id = sidecar.ensure_run()["runId"]
+    fake.hand_in(run_id)
+    reward, _ = finish(sidecar)
+    assert reward["reward"] == 0.7
+
+
+def test_casuro_not_answering_for_a_moment_does_not_lose_the_score(tmp_path: Path) -> None:
+    fake = FakeCasuro()
+    sidecar, _ = make(fake, tmp_path)
+    run_id = sidecar.ensure_run()["runId"]
+    fake.open(run_id)
+    fake.hand_in(run_id)
+    fake.flaky_run_calls = 3
+    reward, details = finish(sidecar)
+    assert reward["reward"] == 0.7
+    assert details["ended"] == "handed_in"
+
+
+def test_casuro_not_answering_past_the_deadline_is_an_error(tmp_path: Path) -> None:
+    fake = FakeCasuro()
+    sidecar, clock = make(fake, tmp_path, score_timeout_s=30.0, handin_grace_s=0.0)
+    run_id = sidecar.ensure_run()["runId"]
+    fake.hand_in(run_id)
+    fake.flaky_run_calls = 10_000
+    sidecar.close()
+    with pytest.raises(ScoringFailed, match="502"):
+        sidecar.wait(5)
+    assert 30.0 <= clock.now < 40.0
+
+
+def test_a_refusal_that_is_not_transient_is_not_asked_again(tmp_path: Path) -> None:
+    fake = FakeCasuro()
+    sidecar, _ = make(fake, tmp_path)
+    sidecar._run = {"runId": "run_gone", "url": "https://app.example/run/x"}
+    sidecar.close()
+    with pytest.raises(ScoringFailed, match="404"):
+        sidecar.wait(5)
+    assert [path for _, path, _ in fake.calls] == ["/runs/run_gone"]
+
+
+def test_preflight_accepts_the_pinned_episode_and_version() -> None:
+    config = Config(api_url="https://casuro.example", api_key=KEY, episode=EPISODE, version=VERSION)
+    api = CasuroApi(config.api_url, config.api_key, transport=FakeCasuro().transport())
+    assert preflight(config, api).id == EPISODE
+
+
+@pytest.mark.parametrize(
+    ("change", "fake", "message"),
+    [
+        ({"api_key": "csr_wrong"}, FakeCasuro(), "refused CASURO_API_KEY at https://casuro.example/api/env/v1: A valid API key"),
+        ({"episode": "ep_other"}, FakeCasuro(), "ep_other is not launched"),
+        ({}, FakeCasuro(launched_version="hash-2"), "now runs at version hash-2, not the pinned hash-1"),
+    ],
+)
+def test_preflight_stops_a_trial_that_could_never_run(change: dict[str, Any], fake: FakeCasuro, message: str) -> None:
+    # The sidecar never turns healthy, so Harbor fails the trial before the agent spends anything.
+    base = Config(api_url="https://casuro.example", api_key=KEY, episode=EPISODE, version=VERSION)
+    config = dataclasses.replace(base, **change)
+    api = CasuroApi(config.api_url, config.api_key, transport=fake.transport())
+    with pytest.raises(ValueError, match=message):
+        preflight(config, api)
