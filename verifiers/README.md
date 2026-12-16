@@ -110,7 +110,7 @@ reward is 0. One the agent opened is scored on what it did.
 Casuro's run page will not open a run whose organization is out of
 credits, and the API cannot say so: such a run looks like one the agent
 never opened. Finalize logs a warning naming both causes; check the
-organization's balance in Casuro (Settings > Usage) when every reward is 0.
+organization's credits in Casuro (Settings > Billing) when every reward is 0.
 
 If Casuro cannot score a run (every scorer failed, or no score within
 `score_timeout_s`), scoring raises instead of recording 0, so the failure
