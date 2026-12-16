@@ -21,7 +21,7 @@ Python 3.10 or newer. Install it straight from git into any environment:
 pip install "git+https://github.com/casuro/casuro-envs#subdirectory=openenv"
 # or: uv pip install "git+https://github.com/casuro/casuro-envs#subdirectory=openenv"
 export CASURO_API_KEY=...            # Settings > API keys in Casuro
-export CASURO_EPISODES=<episode id or slug>
+export CASURO_EPISODES=<episode id>
 casuro-openenv-server --port 8000
 ```
 
@@ -50,10 +50,10 @@ Find your episodes, their ids and their current versions with:
 curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
 
-An episode is named by its id or by its public slug (the last part of its
-address on Casuro's Hub). The server looks a slug up at the episode's first
-run and keeps its id for as long as it runs, so renaming the episode does
-not break the pin. Runs and observations name the episode by its id.
+An episode is named by its id. Casuro's API does not take an episode's
+public slug yet; once it does, the server accepts one, looks it up at the
+episode's first run and keeps its id for as long as it runs. Runs and
+observations name the episode by its id.
 
 Pin a version with `@`: `CASURO_EPISODES=<episode>@<version>`. Without
 one, the server runs the episode at its current version: the launched
@@ -145,7 +145,7 @@ at once, so the server allows 5 sessions (`CASURO_MAX_SESSIONS`).
 |---|---|---|
 | `CASURO_API_URL` | `https://app.casuro.ai/api/env/v1` | The environment API's address: the full address, or an origin (`/api/env/v1` is added) |
 | `CASURO_API_KEY` | none | Your organization's API key |
-| `CASURO_EPISODES` | none | `<episode id or slug>[@<version>]`, comma separated |
+| `CASURO_EPISODES` | none | `<episode id>[@<version>]`, comma separated |
 | `CASURO_RUN_LABEL` | `OpenEnv` | Each run's name on Casuro |
 | `CASURO_STEP_WAIT_S` | 45 | Longest wait of one `step` |
 | `CASURO_SCORE_TIMEOUT_S` | 900 | Longest wait for a score in all |

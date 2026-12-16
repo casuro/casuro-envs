@@ -53,9 +53,9 @@ export CASURO_API_KEY=...   # Settings > API keys
 curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
 
-Every adapter names an episode by its id or by its public slug (the last
-part of its address on Casuro's Hub). A slug is looked up once and the
-episode's id is kept, so renaming the episode does not break a pin. A version
+Every adapter names an episode by its id, as the list above gives it.
+Casuro's API does not take an episode's public slug yet; once it does, the
+adapters accept one, look it up once and keep the episode's id. A version
 is optional everywhere: `<episode>@<version>` pins one.
 
 ## Quick start
@@ -70,7 +70,7 @@ reaches it with OpenEnv's client.
 ```bash
 pip install "git+https://github.com/casuro/casuro-envs#subdirectory=openenv"
 export CASURO_API_KEY=...
-export CASURO_EPISODES=<episode id or slug>
+export CASURO_EPISODES=<episode id>
 casuro-openenv-server --port 8000
 ```
 
@@ -87,7 +87,7 @@ by default; see the adapter's README for another endpoint).
 pip install "git+https://github.com/casuro/casuro-envs#subdirectory=verifiers"
 export CASURO_API_KEY=...
 vf-run casuro-verifiers -m <model> -n 1 -r 1 \
-  --env.taskset.episodes '["<episode id or slug>"]'
+  --env.taskset.episodes '["<episode id>"]'
 ```
 
 A key may hold 5 runs open, so the environment plays at most 5 episodes at
@@ -104,7 +104,7 @@ Needs Docker with the Compose plugin, and your model's key (for example
 ```bash
 uv tool install --with-executables-from harbor "git+https://github.com/casuro/casuro-envs#subdirectory=harbor"
 export CASURO_API_KEY=...
-casuro-harbor-generate --episode <episode id or slug> --out tasks
+casuro-harbor-generate --episode <episode id> --out tasks
 # prints the folder it wrote, named after the episode's name: tasks/<episode-name>
 harbor run -p tasks/<episode-name> -a computer-1 -m <a computer-use model> --env docker --job-name casuro
 cat jobs/casuro/*/verifier/reward.json
