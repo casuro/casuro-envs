@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,10 @@ def test_a_dropped_session_abandons_its_run(client, fake):
         run_id = ws.receive_json()["data"]["observation"]["run_id"]
         fake.open(run_id)
     # The agent crashed and the trainer went away: the run is ended, not left open.
-    client.get("/health")
+    # The server closes the session after the socket drops, on its own thread, so wait for it.
+    deadline = time.monotonic() + 5
+    while fake.runs[run_id].ended_reason is None and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert fake.runs[run_id].ended_reason == "abandoned"
 
 
