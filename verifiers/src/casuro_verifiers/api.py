@@ -18,10 +18,16 @@ import httpx
 
 API_PREFIX = "/api/env/v1"
 #: Where Casuro serves the environment API. CASURO_API_URL overrides it.
-DEFAULT_API_URL = "https://app.casuro.ai"
+DEFAULT_API_URL = "https://app.casuro.ai" + API_PREFIX
 
 #: Run states, as GET /runs/{id} names them.
 OPEN_STATES = ("issued", "running")
+
+
+def api_address(url: str | None) -> str:
+    """The API's full address: `url` (an origin or the full address), or the default when empty."""
+    root = (url or "").strip().rstrip("/") or DEFAULT_API_URL
+    return root.removesuffix(API_PREFIX) + API_PREFIX
 
 
 class CasuroApiError(Exception):
@@ -43,6 +49,18 @@ class Episode:
     facts: list[str]
     criteria: list[dict[str, Any]]
     evaluators: list[dict[str, Any]]
+    #: The episode's public slug, if the API lists one. Casuro's API does not list slugs yet
+    #: (GET /episodes, envApi.ts), so today an episode is named by its id.
+    slug: str | None = None
+
+    def is_named(self, episode: str) -> bool:
+        """Whether `episode` names this episode: its id, or its public slug."""
+        return episode in (self.id, self.slug)
+
+
+def find_episode(episodes: list[Episode], episode: str) -> Episode | None:
+    """The listed episode `episode` names, by id or by public slug."""
+    return next((e for e in episodes if e.is_named(episode)), None)
 
 
 @dataclass(frozen=True)
@@ -54,7 +72,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        api_url = os.environ.get("CASURO_API_URL", "").strip().rstrip("/") or DEFAULT_API_URL
+        api_url = api_address(os.environ.get("CASURO_API_URL"))
         api_key = os.environ.get("CASURO_API_KEY", "").strip()
         if not api_key:
             raise ValueError("The Casuro API key is not set (CASURO_API_KEY)")
@@ -66,10 +84,16 @@ class Settings:
 
 def _client_options(settings: Settings, timeout_s: float) -> dict[str, Any]:
     return {
-        "base_url": settings.api_url.rstrip("/").removesuffix(API_PREFIX) + API_PREFIX,
+        "base_url": api_address(settings.api_url),
         "headers": {"Authorization": f"Bearer {settings.api_key}"},
         "timeout": timeout_s,
     }
+
+
+#: Said after a 401: which setting holds the key Casuro refused, and where a key is made.
+KEY_HINT = "check CASURO_API_KEY: a key is made in Casuro under Settings > API keys"
+#: Said when the address answered, but not as Casuro's environment API does.
+URL_HINT = "this address is not Casuro's environment API: check CASURO_API_URL"
 
 
 def _answer(response: httpx.Response) -> dict[str, Any]:
@@ -78,8 +102,13 @@ def _answer(response: httpx.Response) -> dict[str, Any]:
     except ValueError:
         data = None
     if response.status_code >= 400 or not isinstance(data, dict):
-        message = data.get("error") if isinstance(data, dict) else None
-        raise CasuroApiError(response.status_code, str(message or response.reason_phrase))
+        if not isinstance(data, dict):
+            # Every answer of the API is a JSON object; anything else came from another server.
+            raise CasuroApiError(response.status_code, f"{response.reason_phrase or 'no JSON answer'} ({URL_HINT})")
+        message = str(data.get("error") or response.reason_phrase)
+        if response.status_code == 401:
+            message = f"{message} ({KEY_HINT})"
+        raise CasuroApiError(response.status_code, message)
     return data
 
 
@@ -97,6 +126,7 @@ def parse_episodes(listed: list[dict[str, Any]]) -> list[Episode]:
                 facts=list(goal.get("facts") or []),
                 criteria=list(row.get("criteria") or []),
                 evaluators=list(row.get("evaluators") or []),
+                slug=row.get("slug") or None,
             )
         )
     return found
@@ -140,6 +170,8 @@ class CasuroApi:
         label: str,
         evaluators: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Starts a run of `episode` (its id: the API takes nothing else) at `version`: the API
+        refuses rather than start a run of another build."""
         body: dict[str, Any] = {"episode": episode, "version": version, "label": label}
         if evaluators is not None:
             body["evaluators"] = evaluators

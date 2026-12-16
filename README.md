@@ -24,22 +24,27 @@ All three follow the same rules:
 2. **The adapter waits for the score.** A score takes a moment to arrive,
    because the judge reads the whole run. The adapter waits for it, up to a
    time limit.
-3. **Versions are pinned.** Each adapter runs an episode only at the version
-   you pin, and every result names the version that produced it.
+3. **One version at a time.** Each adapter runs an episode at one version:
+   the one you pin, or, if you pin none, its current one, looked up once.
+   A run of any other build is refused, and every result names the version
+   that produced it.
 4. **No run is left open.** A run whose agent failed is ended.
 
 ## What you need
 
-- **A Casuro organization** with at least one launched episode.
+- **A Casuro organization** with a launched episode, or with an episode
+  licensed to it by the episode's owner. To run an episode from Casuro's
+  Hub, write to [support@casuro.ai](mailto:support@casuro.ai).
 - **An API key** for that organization. In [Casuro](https://app.casuro.ai),
   go to Settings > API keys. Runs are charged to your organization in Casuro
   credits.
-- **[uv](https://docs.astral.sh/uv/)** and Python 3.12. Each adapter folder
-  is its own uv project with a lockfile.
+- **Python** 3.10 or newer for OpenEnv, 3.11 to 3.14 for verifiers, 3.12 or
+  newer for Harbor.
 
 The environment API is at `https://app.casuro.ai/api/env/v1` (available from
-Casuro 0.87). Every adapter uses that address by default. To use another one, set `CASURO_API_URL`,
-either to an origin (`https://example.com`) or to the full API address.
+Casuro 0.87). Every adapter uses that address by default. To use another
+one, set `CASURO_API_URL`, either to the full API address or to an origin
+(`https://example.com`).
 
 List your episodes with their ids and current versions:
 
@@ -48,11 +53,14 @@ export CASURO_API_KEY=...   # Settings > API keys
 curl -s -H "Authorization: Bearer $CASURO_API_KEY" https://app.casuro.ai/api/env/v1/episodes
 ```
 
+Every adapter names an episode by its id, as the list above gives it.
+Casuro's API does not take an episode's public slug yet; once it does, the
+adapters accept one, look it up once and keep the episode's id. A version
+is optional everywhere: `<episode>@<version>` pins one.
+
 ## Quick start
 
-Run each adapter from inside its own folder. One reason: Python started
-from the repository root would import the `openenv/` folder instead of the
-`openenv` library.
+Each adapter installs straight from git with one command.
 
 ### OpenEnv
 
@@ -60,11 +68,10 @@ Run the server on the machine where your key can live. Your trainer then
 reaches it with OpenEnv's client.
 
 ```bash
-cd openenv
-uv sync
+pip install "git+https://github.com/casuro/casuro-envs#subdirectory=openenv"
 export CASURO_API_KEY=...
-export CASURO_EPISODES=<episode id>@<version>
-uv run uvicorn server.app:app --host 127.0.0.1 --port 8000
+export CASURO_EPISODES=<episode id>
+casuro-openenv-server --port 8000
 ```
 
 `reset()` starts a run and returns its link and goal. Your agent works the
@@ -73,28 +80,34 @@ returns the score as `reward`. See [`openenv/README.md`](openenv/README.md).
 
 ### verifiers
 
+Needs Docker for the default agent, and your model's key (`PRIME_API_KEY`
+by default; see the adapter's README for another endpoint).
+
 ```bash
-cd verifiers
-uv sync
+pip install "git+https://github.com/casuro/casuro-envs#subdirectory=verifiers"
 export CASURO_API_KEY=...
-uv run vf-run casuro-verifiers -m <model> -n 1 -r 1 -c 5 \
-  --env.taskset.episodes '["<episode id>@<version>"]'
+vf-run casuro-verifiers -m <model> -n 1 -r 1 \
+  --env.taskset.episodes '["<episode id>"]'
 ```
 
-The default agent is verifiers' `browser-use` harness on local Docker. The
-reward is `casuro`, and each rubric criterion is a metric. See
+A key may hold 5 runs open, so the environment plays at most 5 episodes at
+once, whatever `vf-run`'s `-c`. The default agent is verifiers' `browser-use` harness on local
+Docker. The reward is `casuro`, and each rubric criterion is a metric;
+traces land in `outputs/<run>/traces.jsonl`. See
 [`verifiers/README.md`](verifiers/README.md).
 
 ### Harbor
 
-Needs Docker with the Compose plugin.
+Needs Docker with the Compose plugin, and your model's key (for example
+`ANTHROPIC_API_KEY`).
 
 ```bash
-cd harbor
-uv sync
+uv tool install --with-executables-from harbor "git+https://github.com/casuro/casuro-envs#subdirectory=harbor"
 export CASURO_API_KEY=...
-uv run python generate.py --episode <episode id> --version <version> --out tasks
-uv run harbor run -p tasks/<episode> -a computer-1 -m <a computer-use model> --env docker
+casuro-harbor-generate --episode <episode id> --out tasks
+# prints the folder it wrote, named after the episode's name: tasks/<episode-name>
+harbor run -p tasks/<episode-name> -a computer-1 -m <a computer-use model> --env docker --job-name casuro
+cat jobs/casuro/*/verifier/reward.json
 ```
 
 Each trial is one run on Casuro, and `reward.json` holds Casuro's score.
@@ -114,13 +127,16 @@ See [`harbor/README.md`](harbor/README.md).
 
 ## Development
 
-Each adapter's tests run against a fake of Casuro's API. They need no key
-and make no calls to Casuro.
+Clone the repository and work from inside each adapter's folder: Python
+started from the repository root would import the `openenv/` folder instead
+of the `openenv` library. Each folder is its own [uv](https://docs.astral.sh/uv/)
+project with a lockfile. Each adapter's tests run against a fake of
+Casuro's API. They need no key and make no calls to Casuro.
 
 ```bash
-cd openenv   && uv sync --extra dev && uv run pytest && uv run ruff check .
-cd verifiers && uv sync --extra dev && uv run pytest && uv run ruff check .
-cd harbor    && uv sync && uv run pytest && uv run ruff check . && uv run mypy
+(cd openenv   && uv sync --extra dev && uv run pytest && uv run ruff check .)
+(cd verifiers && uv sync --extra dev && uv run pytest && uv run ruff check .)
+(cd harbor    && uv sync && uv run pytest && uv run ruff check . && uv run mypy)
 ```
 
 [`.github/workflows/tests.yml`](.github/workflows/tests.yml) runs the same

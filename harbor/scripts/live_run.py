@@ -1,6 +1,6 @@
 """One live trial, end to end, through Harbor's own `harbor run`.
 
-    python scripts/live_run.py --episode <id> --version <version> --key-file <file holding the key>
+    python scripts/live_run.py --episode <id or slug> [--version <version>] --key-file <file holding the key>
 
 It writes the episode's task folder (without a browser in the agent's
 container, since a person plays it on their own machine), then starts
@@ -27,16 +27,18 @@ import sys
 import time
 from pathlib import Path
 
+from casuro_harbor import generate
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import generate  # noqa: E402
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--episode", required=True)
-    parser.add_argument("--version", required=True, help="the version to pin; refused if it is not the launched one")
-    parser.add_argument("--api-url", default=os.environ.get("CASURO_API_URL", ""), help="default: https://app.casuro.ai")
+    parser.add_argument("--episode", required=True, help="the episode's id or public slug")
+    parser.add_argument("--version", help="the version to pin; refused if it is not the current one (default: take it)")
+    parser.add_argument(
+        "--api-url", default=os.environ.get("CASURO_API_URL", ""), help="default: https://app.casuro.ai/api/env/v1"
+    )
     parser.add_argument("--key-file", type=Path, help="a file holding the API key (default: CASURO_API_KEY)")
     parser.add_argument("--app-url", help="also print the run link on this address of the Casuro app")
     parser.add_argument("--checks-only", action="store_true", help="score with basic checks alone, no judge")
@@ -52,15 +54,14 @@ def main() -> int:
 
     api = generate.CasuroApi(args.api_url, key)
     try:
-        listed = {e.id: e for e in api.episodes()}
+        episode = generate.find_episode(api.episodes(), args.episode)
     finally:
         api.close()
-    episode = listed.get(args.episode)
     if episode is None:
-        print(f"Episode {args.episode} is not launched for this key's organization", file=sys.stderr)
+        print(f"Episode {args.episode} is not launched for, or licensed to, this key's organization", file=sys.stderr)
         return 1
-    if episode.version != args.version:
-        print(f"Episode {args.episode} is launched at version {episode.version}, not {args.version}", file=sys.stderr)
+    if args.version and episode.version != args.version:
+        print(f"Episode {args.episode} runs at version {episode.version}, not {args.version}", file=sys.stderr)
         return 1
     options = generate.Options(browser="none", label="Harbor live", evaluators=["basic_checks"] if args.checks_only else None)
     task = generate.generate(episode, args.out / "tasks", options, force=True)

@@ -2,9 +2,12 @@
 
 A session is one run at a time:
 
-- `reset(episode=...)` starts a run of a pinned episode version and returns
-  the link and the goal. The caller's agent opens the link in its own
-  browser and works the episode there.
+- `reset(episode=...)` starts a run of a pinned episode and returns the link
+  and the goal. A pin names the episode by its id or its public slug; its
+  first run looks it up and keeps its id, so a rename does not break the pin.
+  An episode pinned without a version runs at the version its first run
+  took, for as long as the server runs. The caller's agent opens the link in
+  its own browser and works the episode there.
 - `step(finish)` waits for the run to be handed in and scored, and returns
   `done`, the score as `reward`, and each criterion's score in `metadata`.
 - `step(abandon)`, a new `reset`, or the session closing ends a run that is
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,10 +31,10 @@ from openenv.core.env_server.interfaces import Environment
 from openenv.core.env_server.types import EnvironmentMetadata
 
 try:
-    from ..casuro_api import CasuroApi, CasuroApiError, Episode
+    from ..casuro_api import CasuroApi, CasuroApiError, Episode, find_episode
     from ..models import EpisodeAction, EpisodeObservation, EpisodeState
 except ImportError:  # run from the package folder (uvicorn server.app:app)
-    from casuro_api import CasuroApi, CasuroApiError, Episode  # type: ignore[no-redef]
+    from casuro_api import CasuroApi, CasuroApiError, Episode, find_episode  # type: ignore[no-redef]
     from models import EpisodeAction, EpisodeObservation, EpisodeState  # type: ignore[no-redef]
 
 log = logging.getLogger(__name__)
@@ -46,25 +50,60 @@ def _number(name: str, default: float) -> float:
     return float(raw) if raw else default
 
 
-def parse_pins(raw: str) -> list[tuple[str, str]]:
-    """`id@version,id@version` into pairs; every episode must name its version."""
-    pins = []
+def parse_pins(raw: str) -> list[tuple[str, str | None]]:
+    """`episode[@version],...` into pairs. An episode is its id or its public slug; no version: the current one."""
+    pins: list[tuple[str, str | None]] = []
     for item in (part.strip() for part in raw.split(",")):
         if not item:
             continue
         episode, sep, version = item.partition("@")
-        if not sep or not episode or not version:
-            raise ValueError(f"CASURO_EPISODES: {item!r} must be <episode id>@<version>")
-        pins.append((episode, version))
+        if not episode or (sep and not version):
+            raise ValueError(f"CASURO_EPISODES: {item!r} must be <episode id or slug>, optionally @<version>")
+        pins.append((episode, version or None))
     return pins
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """What a pin came to at its first run: the episode's id, and the version its runs take."""
+
+    id: str
+    version: str
+
+
+#: Each pin as its first run resolved it, by API address and pin, shared by every session of
+#: this server: a renamed episode keeps its pin, and its runs never mix two versions.
+_resolved: dict[tuple[str, str], Resolved] = {}
+_resolving = threading.Lock()
+
+
+def resolve(api_url: str, pinned: str, version: str | None, episodes: list[Episode]) -> tuple[Episode, str]:
+    """The listed episode a pin names and the version to run it at.
+
+    The first run finds the episode by id or by public slug and keeps its id; later runs find it
+    by that id. A pin without a version keeps the version listed at that first run."""
+    with _resolving:
+        known = _resolved.get((api_url, pinned))
+        listed = find_episode(episodes, known.id if known else pinned)
+        if listed is None:
+            raise ValueError(f"Episode {pinned} is not launched for, or licensed to, this key's organization")
+        if known is None:
+            known = _resolved[(api_url, pinned)] = Resolved(listed.id, version or listed.version)
+    if version is None and known.version != listed.version:
+        # Scores from two versions are never mixed: a restart takes the new one.
+        raise ValueError(
+            f"Episode {pinned} moved from version {known.version} to {listed.version} while this server ran: "
+            "restart it to run the new version"
+        )
+    return listed, version or known.version
 
 
 @dataclass
 class Config:
     api_url: str = ""
     api_key: str = ""
-    #: The episodes this server runs, each at one version.
-    pins: list[tuple[str, str]] = field(default_factory=list)
+    #: The episodes this server runs (id or public slug), each at one version: pinned, or the current one.
+    pins: list[tuple[str, str | None]] = field(default_factory=list)
     #: The label a run gets on Casuro when reset names none.
     label: str = "OpenEnv"
     #: How long `finish` waits for a running episode to be handed in before ending it.
@@ -159,7 +198,7 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
             documentation_url="https://casuro.ai",
         )
 
-    def _pin(self, episode: str | None) -> tuple[str, str]:
+    def _pin(self, episode: str | None) -> tuple[str, str | None]:
         pins = self.config.pins
         if not pins:
             raise ValueError("No episodes are pinned on this server (CASURO_EPISODES)")
@@ -217,17 +256,16 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
         self._end_open_run()
         self._open = None
         self._final = None
-        pinned, version = self._pin(episode)
-        listed = next((e for e in self.api.episodes() if e.id == pinned), None)
-        if listed is None:
-            raise ValueError(f"Episode {pinned} is not launched for this key's organization")
-        # The API refuses the run if the launched build is not this version.
-        started = self.api.start_run(pinned, version, label or self.config.label, evaluators)
+        pinned, pinned_version = self._pin(episode)
+        listed, version = resolve(self.config.api_url, pinned, pinned_version, self.api.episodes())
+        # By its id, whatever the pin named it by. The API refuses the run if the build a run
+        # takes now is not this version.
+        started = self.api.start_run(listed.id, version, label or self.config.label, evaluators)
         self._state = EpisodeState(
             episode_id=episode_id or started["runId"],
             step_count=0,
             run_id=started["runId"],
-            episode=pinned,
+            episode=listed.id,
             version=version,
             phase="open",
         )
@@ -235,7 +273,7 @@ class CasuroEpisodeEnvironment(Environment[EpisodeAction, EpisodeObservation, Ep
             run_id=started["runId"],
             url=started["url"],
             goal=goal_text(listed),
-            episode=pinned,
+            episode=listed.id,
             episode_name=listed.name,
             version=version,
             minutes=listed.minutes,

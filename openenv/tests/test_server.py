@@ -2,13 +2,14 @@
 
 import importlib.util
 import sys
+import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 import server.episode_environment as episode_environment
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,13 +60,25 @@ def test_a_run_over_the_websocket_from_reset_to_score(client, fake):
         assert state["phase"] == "done" and state["run_id"] == observation["run_id"]
 
 
+def test_a_slug_pinned_without_a_version_runs_at_the_current_version(client, fake, monkeypatch):
+    monkeypatch.setenv("CASURO_EPISODES", SLUG)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "reset", "data": {}})
+        observation = ws.receive_json()["data"]["observation"]
+        assert (observation["episode"], observation["version"]) == (EPISODE, VERSION)
+    assert ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": "OpenEnv"}) in fake.calls
+
+
 def test_a_dropped_session_abandons_its_run(client, fake):
     with client.websocket_connect("/ws") as ws:
         ws.send_json({"type": "reset", "data": {}})
         run_id = ws.receive_json()["data"]["observation"]["run_id"]
         fake.open(run_id)
     # The agent crashed and the trainer went away: the run is ended, not left open.
-    client.get("/health")
+    # The server closes the session after the socket drops, on its own thread, so wait for it.
+    deadline = time.monotonic() + 5
+    while fake.runs[run_id].ended_reason is None and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert fake.runs[run_id].ended_reason == "abandoned"
 
 

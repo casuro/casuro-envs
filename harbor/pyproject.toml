@@ -1,5 +1,6 @@
-# The adapter is the task folder generate.py writes; this project holds the
-# generator, its scripts and its tests. It is not an installable package.
+# The adapter is the task folder `casuro-harbor-generate` writes. The package
+# holds the generator, the task template and the sidecar; scripts/ and tests/
+# are for working on it.
 [project]
 name = "casuro-harbor"
 version = "0.1.0"
@@ -8,16 +9,29 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
-    "harbor==0.28.0",
+    # computer-1's native Claude, OpenAI and Gemini providers need the extra's SDKs;
+    # without it `-m anthropic/...` fails with an ImportError when the trial starts.
+    "harbor[computer-1]==0.28.0",
     "httpx==0.29.0",
     "pyyaml==6.0.4",
 ]
 
+[project.urls]
+Homepage = "https://casuro.ai"
+Source = "https://github.com/casuro/casuro-envs/tree/main/harbor"
+
+[project.scripts]
+casuro-harbor-generate = "casuro_harbor.generate:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["casuro_harbor"]
+
 [dependency-groups]
 dev = ["pytest==9.2.0", "ruff==0.17.7", "mypy==2.4.1", "types-pyyaml>=6.0"]
-
-[tool.uv]
-package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -31,13 +45,13 @@ target-version = "py312"
 select = ["E", "F", "W", "B", "UP", "I"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["casuro_api", "check_agents", "fake_casuro", "generate", "person_agent", "sidecar"]
+known-first-party = ["casuro_api", "casuro_harbor", "check_agents", "fake_casuro", "person_agent", "sidecar"]
 
 [tool.mypy]
 python_version = "3.12"
-# casuro_api is openenv/casuro_api.py, copied into each task at generation.
-mypy_path = ["../openenv", "sidecar", "scripts", "tests"]
-files = ["generate.py", "sidecar", "scripts", "tests"]
+# casuro_api and sidecar are the sidecar's own modules, copied into each task at generation.
+mypy_path = ["casuro_harbor/sidecar", "scripts", "tests"]
+files = ["casuro_harbor", "scripts", "tests"]
 explicit_package_bases = true
 
 # Harbor ships no type information.

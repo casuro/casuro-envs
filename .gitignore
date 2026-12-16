@@ -13,3 +13,5 @@ outputs/
 jobs/
 harbor/tasks/
 harbor/live/
+build/
+dist/

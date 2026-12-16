@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from casuro_verifiers.taskset import (
     CasuroTaskConfig,
     CasuroTaskset,
 )
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro
 
 FAST = {"poll_s": 0.01, "handin_grace_s": 0.2, "score_timeout_s": 2.0}
 
@@ -35,12 +36,12 @@ class FakeRuntime:
         return self.files[path]
 
 
-def taskset(**task: Any) -> CasuroTaskset:
-    return CasuroTaskset(CasuroConfig(episodes=[f"{EPISODE}@{VERSION}"], task=CasuroTaskConfig(**{**FAST, **task})))
+def taskset(pin: str = f"{EPISODE}@{VERSION}", **task: Any) -> CasuroTaskset:
+    return CasuroTaskset(CasuroConfig(episodes=[pin], task=CasuroTaskConfig(**{**FAST, **task})))
 
 
-def one_task(**task: Any) -> CasuroTask:
-    [loaded] = list(taskset(**task))
+def one_task(pin: str = f"{EPISODE}@{VERSION}", **task: Any) -> CasuroTask:
+    [loaded] = list(taskset(pin, **task))
     return loaded
 
 
@@ -66,21 +67,71 @@ def test_load_makes_one_task_per_pinned_episode(fake: FakeCasuro) -> None:
     assert "http" not in task.data.prompt_text
 
 
+def test_the_agent_is_stopped_a_grace_after_the_episode_s_minutes(fake: FakeCasuro) -> None:
+    # Nothing in verifiers or the browser-use harness bounds an agent; the episode's clock does.
+    assert one_task().data.timeout.agent == 20 * 60 + 300
+    assert one_task(agent_grace_s=60).data.timeout.agent == 20 * 60 + 60
+
+
 def test_load_refuses_another_version(fake: FakeCasuro) -> None:
     fake.launched_version = "hash-2"
-    with pytest.raises(ValueError, match="launched at version hash-2, not the pinned hash-1"):
+    with pytest.raises(ValueError, match="runs at version hash-2, not the pinned hash-1"):
         list(taskset())
 
 
-def test_load_refuses_an_episode_not_launched(fake: FakeCasuro) -> None:
-    with pytest.raises(ValueError, match="not launched"):
-        list(CasuroTaskset(CasuroConfig(episodes=[f"ep_other@{VERSION}"])))
+@pytest.mark.parametrize("pin", [f"ep_other@{VERSION}", "unknown-slug"])
+def test_load_refuses_an_episode_neither_listed_by_id_nor_by_slug(fake: FakeCasuro, pin: str) -> None:
+    with pytest.raises(ValueError, match="not launched for, or licensed to, this key's organization") as refused:
+        list(taskset(pin))
+    # It names what the key can run.
+    assert f"It can run: {EPISODE} (Refund day)" in str(refused.value)
 
 
-@pytest.mark.parametrize("pins", [[], ["ep_refunds"], ["@hash-1"], ["ep_refunds@"]])
-def test_load_needs_every_episode_pinned(fake: FakeCasuro, pins: list[str]) -> None:
+def test_a_slug_pin_is_refused_plainly_while_casuro_lists_no_slugs(fake: FakeCasuro) -> None:
+    # Casuro's GET /episodes lists no slug and its POST /runs takes ids only (envApi.ts).
+    with pytest.raises(ValueError, match="does not list public slugs yet, so name it by its id") as refused:
+        list(taskset(SLUG))
+    assert EPISODE in str(refused.value)
+    assert not any(c[0] == "POST" for c in fake.calls)
+
+
+def test_a_key_with_no_episodes_is_said_plainly(fake: FakeCasuro, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("casuro_verifiers.taskset.list_episodes", lambda settings: [])
+    with pytest.raises(ValueError, match="has no launched episode and none licensed to it"):
+        list(taskset())
+
+
+@pytest.mark.parametrize("pins", [[], ["@hash-1"], ["ep_refunds@"]])
+def test_load_needs_at_least_one_well_formed_pin(fake: FakeCasuro, pins: list[str]) -> None:
     with pytest.raises(ValueError):
         list(CasuroTaskset(CasuroConfig(episodes=pins)))
+
+
+def test_an_episode_pinned_without_a_version_runs_at_the_current_one(fake: FakeCasuro) -> None:
+    task = one_task(EPISODE)
+    assert (task.data.episode, task.data.version) == (EPISODE, VERSION)
+    # Resolved once, at load: a version launched later is refused, not mixed in.
+    fake.launched_version = "hash-2"
+    trace = new_trace(task)
+    with pytest.raises(CasuroApiError, match="launched version is hash-2, not hash-1"):
+        asyncio.run(task.setup(trace, FakeRuntime()))
+    assert fake.calls[-1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": f"verifiers {trace.id[:12]}"})
+    # A new load takes the new version.
+    assert one_task(EPISODE).data.version == "hash-2"
+
+
+@pytest.mark.parametrize("pin", [SLUG, f"{SLUG}@{VERSION}"])
+def test_an_episode_pinned_by_its_public_slug_is_run_by_its_id(fake: FakeCasuro, pin: str) -> None:
+    # Once the API lists slugs, a slug pin is looked up and the task keeps the id it found.
+    fake.lists_slugs = True
+    task = one_task(pin)
+    assert (task.data.id, task.data.episode, task.data.version, task.data.name) == (EPISODE, EPISODE, VERSION, "Refund day")
+    # A rename after load does not break the task: it holds the id.
+    fake.slug = "refund-day-renamed"
+    trace = new_trace(task)
+    asyncio.run(task.setup(trace, FakeRuntime()))
+    assert fake.calls[-1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": f"verifiers {trace.id[:12]}"})
+    assert trace.info["casuro"]["episode"] == EPISODE
 
 
 # -- setup --------------------------------------------------------------------
@@ -100,6 +151,8 @@ def test_setup_starts_a_run_of_the_pinned_version_and_writes_the_run_file(fake: 
     assert info == {"run_id": "run_1", "episode": EPISODE, "version": VERSION, "label": body["label"]}
     written = runtime.files[RUN_FILE].decode()
     assert "Link: https://app.example/run/tok_run_1" in written
+    # The run page's own instructions for an agent sit next to it.
+    assert "How the page works: https://app.example/run/tok_run_1/agent.md" in written
     assert "Clear the refund queue" in written
     assert runs.is_open("run_1")
 
@@ -191,13 +244,34 @@ def test_finalize_waits_for_a_hand_in_being_recorded(fake: FakeCasuro) -> None:
     assert trace.info["casuro"]["ended"] == "handed_in"
 
 
-def test_a_link_never_opened_scores_zero(fake: FakeCasuro) -> None:
-    trace = play(one_task(), fake, opened=False, handed_in=False)
+def test_a_link_never_opened_scores_zero(fake: FakeCasuro, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        trace = play(one_task(), fake, opened=False, handed_in=False)
     assert fake.runs["run_1"].state == "expired"
     assert trace.reward == 0.0
     assert trace.rewards["casuro"].score == 0.0
     assert trace.metrics == {}
     assert trace.info["casuro"]["ended"] == "never_opened"
+    # Casuro refuses to open a run its organization cannot pay for, and the API cannot say so:
+    # the log names that cause next to the agent's own.
+    assert "Casuro run run_1 was never opened" in caplog.text
+    assert "out of credits" in caplog.text
+
+
+def test_a_run_withdrawn_in_casuro_says_so_and_scores_zero(fake: FakeCasuro) -> None:
+    task = one_task()
+    trace = new_trace(task)
+
+    async def rollout() -> None:
+        await task.setup(trace, FakeRuntime())
+        fake.open("run_1")
+        fake.withdraw("run_1")
+        await task.finalize(trace, FakeRuntime())
+        await task.score(trace)
+
+    asyncio.run(rollout())
+    assert trace.reward == 0.0
+    assert trace.info["casuro"]["ended"] == "revoked"
 
 
 def test_scoring_waits_while_scorers_are_pending(fake: FakeCasuro) -> None:

@@ -38,11 +38,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from casuro_api import CasuroApi, CasuroApiError, Episode
+from casuro_api import CasuroApi, CasuroApiError, Episode, api_address, find_episode
 
 log = logging.getLogger("casuro-sidecar")
 
 OPEN_STATES = ("issued", "running")
+#: Statuses worth asking again: the API or its host could not answer this once.
+TRANSIENT = (0, 429, 500, 502, 503, 504)
+
+
+def transient(error: CasuroApiError) -> bool:
+    return error.status in TRANSIENT
 
 
 def _number(name: str, default: float) -> float:
@@ -105,6 +111,28 @@ class Refused(Exception):
 
 class ScoringFailed(Exception):
     """The run ended but no score came: every scorer failed, or the wait ran out."""
+
+
+def preflight(config: Config, api: CasuroApi) -> Episode:
+    """Before the sidecar reports healthy: the key works and the pinned episode runs at the pinned version.
+
+    A trial that would only ever be refused a run fails here, before the agent
+    starts and spends anything, instead of after its whole time limit with a 0."""
+    try:
+        listed = api.episodes()
+    except CasuroApiError as error:
+        if error.status == 401:
+            raise ValueError(f"Casuro refused CASURO_API_KEY at {api_address(config.api_url)}: {error.message}") from None
+        raise ValueError(f"Could not list episodes at {api_address(config.api_url)}: {error}") from None
+    episode = find_episode(listed, config.episode)
+    if episode is None:
+        raise ValueError(f"Episode {config.episode} is not launched for, or licensed to, this key's organization")
+    if episode.version != config.version:
+        raise ValueError(
+            f"Episode {config.episode} now runs at version {episode.version}, not the pinned {config.version}: "
+            "generate the task again to take the new version"
+        )
+    return episode
 
 
 def goal_text(episode: Episode) -> str:
@@ -189,6 +217,8 @@ class Sidecar:
         self._reward: dict[str, float] | None = None
         self._details: dict[str, Any] | None = None
         self._error: str | None = None
+        #: Why the run could not be started, when Casuro refused it.
+        self._start_error: str | None = None
 
     # -- the agent phase ------------------------------------------------------
 
@@ -198,11 +228,20 @@ class Sidecar:
             if self._closed:
                 raise Refused("The agent phase is over; this trial's run can no longer be opened")
             if self._run is None:
-                episode = next((e for e in self.api.episodes() if e.id == self.config.episode), None)
-                if episode is None:
-                    raise Refused(f"Episode {self.config.episode} is not launched for this key's organization")
-                # The API refuses the run if the launched build is not the pinned version.
-                started = self.api.start_run(self.config.episode, self.config.version, self.config.label, self.config.evaluators)
+                try:
+                    # The generator pins the episode's id; a slug is looked up the same way.
+                    episode = find_episode(self.api.episodes(), self.config.episode)
+                    if episode is None:
+                        raise Refused(
+                            f"Episode {self.config.episode} is not launched for, or licensed to, this key's organization"
+                        )
+                    # Started by its id, which every version of the API takes. The API refuses
+                    # the run if the build a run takes now is not the pinned version.
+                    started = self.api.start_run(episode.id, self.config.version, self.config.label, self.config.evaluators)
+                except (Refused, CasuroApiError) as error:
+                    # The trial then ends in an error, not in a 0 the agent never earned.
+                    self._start_error = str(error)
+                    raise
                 self._episode = episode
                 self._run = started
                 log.info("Started run %s", started["runId"])
@@ -278,21 +317,26 @@ class Sidecar:
             started = self._run
         base = {"episode": self.config.episode, "pinnedVersion": self.config.version, "label": self.config.label}
         if started is None:
+            if self._start_error is not None:
+                raise ScoringFailed(f"Casuro refused to start the run: {self._start_error}")
             # The agent never opened the page, so no run was started: nothing to score.
             return {"reward": 0.0}, {**base, "runId": None, "ended": "never_opened", "overall": 0.0}
         run_id = started["runId"]
-        run = self.api.run(run_id)
+        # Every call from here on reads, or abandons a run (which changes nothing twice):
+        # a call the API could not answer once is asked again until the score's deadline.
+        last = self._clock() + self.config.handin_grace_s + self.config.score_timeout_s
+        run = self._steady(lambda: self.api.run(run_id), last)
         deadline = self._clock() + self.config.handin_grace_s
         # A running agent may have just handed in; give the record a moment to say so.
         while run["state"] == "running" and self._clock() < deadline:
             self._sleep(self.config.poll_s)
-            run = self.api.run(run_id)
+            run = self._steady(lambda: self.api.run(run_id), last)
         if run["state"] in OPEN_STATES:
-            self.api.abandon(run_id)
+            self._steady(lambda: self.api.abandon(run_id), last)
         self._ended = True
         deadline = self._clock() + self.config.score_timeout_s
         while True:
-            scored = self.api.score(run_id)
+            scored = self._steady(lambda: self.api.score(run_id), deadline)
             if settled(scored):
                 break
             if self._clock() >= deadline:
@@ -301,10 +345,21 @@ class Sidecar:
                     f"(still pending: {', '.join(scored.get('pending') or []) or 'nothing queued'})"
                 )
             self._sleep(self.config.poll_s)
-        run = self.api.run(run_id)
+        run = self._steady(lambda: self.api.run(run_id), deadline + 60)
         reward, details = reward_of(scored, run)
         # The build the run took, as Casuro recorded it.
         return reward, {**base, "runId": run_id, "version": run.get("version"), **details}
+
+    def _steady(self, call: Callable[[], dict[str, Any]], deadline: float) -> dict[str, Any]:
+        """`call`'s answer, asked again while the API cannot answer (a timeout, a 502) and time is left."""
+        while True:
+            try:
+                return call()
+            except CasuroApiError as error:
+                if not transient(error) or self._clock() >= deadline:
+                    raise
+                log.warning("Casuro did not answer (%s); asking again", error.message)
+                self._sleep(self.config.poll_s)
 
     def shutdown(self) -> None:
         """The container is stopping: a run still open is abandoned, never left behind."""
@@ -429,7 +484,10 @@ def _local(path: str, method: str = "GET", timeout_s: float = 5.0) -> tuple[int,
 def serve() -> None:
     config = Config.from_env()
     config.check()
-    sidecar = Sidecar(config, CasuroApi(config.api_url, config.api_key))
+    api = CasuroApi(config.api_url, config.api_key)
+    episode = preflight(config, api)
+    log.info("Key accepted; %s runs at the pinned version", episode.name)
+    sidecar = Sidecar(config, api)
     server = make_server(sidecar)
 
     def stop(signum: int, frame: Any) -> None:
@@ -445,6 +503,8 @@ def serve() -> None:
 
 def main(argv: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", stream=sys.stderr)
+    # One line per score poll is noise; the sidecar logs what matters itself.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     command = argv[1] if len(argv) > 1 else "serve"
     if command == "serve":
         try:

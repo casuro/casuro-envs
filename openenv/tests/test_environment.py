@@ -5,14 +5,15 @@ import json
 import pytest
 
 from casuro_api import CasuroApi, CasuroApiError
-from fake_casuro import EPISODE, KEY, VERSION, FakeCasuro, FakeClock
+from fake_casuro import EPISODE, KEY, SLUG, VERSION, FakeCasuro, FakeClock
 from models import EpisodeAction
+from server import episode_environment
 from server.episode_environment import CasuroEpisodeEnvironment, Config, parse_pins
 
 
-def make(fake: FakeCasuro, **overrides):
+def make(fake: FakeCasuro, pins=((EPISODE, VERSION),), **overrides):
     clock = FakeClock()
-    config = Config(api_url="https://api.example", api_key=KEY, pins=[(EPISODE, VERSION)], **overrides)
+    config = Config(api_url="https://api.example", api_key=KEY, pins=list(pins), **overrides)
     env = CasuroEpisodeEnvironment(
         config=config,
         api_factory=lambda c: CasuroApi(c.api_url, c.api_key, transport=fake.transport()),
@@ -54,9 +55,60 @@ def test_only_pinned_episodes_can_be_run():
     env, _ = make(FakeCasuro())
     with pytest.raises(ValueError, match="not pinned"):
         env.reset(episode="ep_other")
-    assert parse_pins(" a@1, b@2 ,") == [("a", "1"), ("b", "2")]
-    with pytest.raises(ValueError, match="must be <episode id>@<version>"):
-        parse_pins("a")
+    assert parse_pins(" a@1, b@2 ,c") == [("a", "1"), ("b", "2"), ("c", None)]
+    for wrong in ("a@", "@1"):
+        with pytest.raises(ValueError, match="must be <episode id or slug>, optionally @<version>"):
+            parse_pins(wrong)
+
+
+def test_an_episode_pinned_without_a_version_runs_at_the_current_one():
+    fake = FakeCasuro()
+    env, _ = make(fake, pins=[(EPISODE, None)])
+    obs = env.reset()
+    assert (obs.version, obs.metadata["version"]) == (VERSION, VERSION)
+    # The version it resolved is sent, so the API refuses a run of any other build.
+    assert fake.calls[1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": "OpenEnv"})
+
+
+def test_the_resolved_version_holds_for_every_session_until_the_server_restarts():
+    fake = FakeCasuro()
+    first, _ = make(fake, pins=[(EPISODE, None)])
+    first.reset()
+    fake.launched_version = "hash-2"
+    # Another session of the same server: scores from two versions are never mixed.
+    second, _ = make(fake, pins=[(EPISODE, None)])
+    with pytest.raises(ValueError, match="moved from version hash-1 to hash-2 while this server ran: restart it"):
+        second.reset()
+    assert list(fake.runs) == ["run_1"]
+    episode_environment._resolved.clear()  # the server restarted
+    restarted, _ = make(fake, pins=[(EPISODE, None)])
+    assert restarted.reset().version == "hash-2"
+
+
+def test_an_episode_can_be_pinned_by_its_public_slug_and_is_run_by_its_id():
+    fake = FakeCasuro()
+    env, _ = make(fake, pins=[(SLUG, None)])
+    obs = env.reset(episode=SLUG)
+    assert fake.calls[1] == ("POST", "/runs", {"episode": EPISODE, "version": VERSION, "label": "OpenEnv"})
+    assert (obs.episode, obs.episode_name, obs.version) == (EPISODE, "Refund day", VERSION)
+    assert obs.goal.startswith("Clear the refund queue")
+
+
+def test_a_slug_pin_survives_a_rename_once_its_id_is_known():
+    fake = FakeCasuro()
+    first, _ = make(fake, pins=[(SLUG, None)])
+    first.reset()
+    fake.slug = "refund-day-renamed"
+    # Another session of the same server finds the episode by the id its first run kept.
+    second, _ = make(fake, pins=[(SLUG, None)])
+    assert second.reset().episode == EPISODE
+    assert [c[2]["episode"] for c in fake.calls if c[:2] == ("POST", "/runs")] == [EPISODE, EPISODE]
+
+
+def test_an_episode_neither_listed_by_id_nor_by_slug_is_refused():
+    env, _ = make(FakeCasuro(), pins=[("unknown-slug", None)])
+    with pytest.raises(ValueError, match="not launched for, or licensed to, this key's organization"):
+        env.reset()
 
 
 def test_finish_waits_for_the_judge_and_returns_the_score_and_each_criterion():
